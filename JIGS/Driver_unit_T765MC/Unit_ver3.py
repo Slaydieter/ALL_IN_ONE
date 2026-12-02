@@ -1,0 +1,1234 @@
+# from pylibdmtx.pylibdmtx import decode
+# from queue import Empty
+# from concurrent.futures import as_completed
+from datetime import datetime, time as dt_time, timedelta
+import tkinter as tk
+import cv2
+import os
+import time
+from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
+from ultralytics import YOLO
+import json
+import numpy as np
+from PIL import Image, ImageTk
+import traceback
+import queue
+import threading
+import serial
+from tkinter import messagebox
+from threading import Thread
+from datetime import datetime, time as dt_time
+import os
+import shutil
+os.environ["OV_CACHE_DIR"] = "./ov_cache"
+os.environ["YOLO_VERBOSE"] = "False"
+
+
+class ResultCheck(tk.Frame):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.grid()
+        self.rowconfigure(0, minsize=10, weight=1)
+        self.rowconfigure(1, minsize=100, weight=1)
+        self.rowconfigure(2, minsize=10, weight=1)
+        self.rowconfigure(3, minsize=100, weight=1)
+        self.columnconfigure(0, minsize=500, weight=1)
+        self.columnconfigure(1, minsize=100, weight=1)
+        self.columnconfigure(2, minsize=100, weight=1)
+        self.columnconfigure(3, minsize=200, weight=1)
+
+        self.label_image_1 = tk.Label(self, text="Hãy Cho Cụm Vào!!", font=("Arial", 50), fg='blue', width=0,
+                                      borderwidth=1, relief='solid')
+        self.label_image_1.grid(row=0, column=0, sticky=tk.N + tk.S + tk.E + tk.W, rowspan=4, columnspan=3)
+
+        self.label1 = tk.Label(self, text="RESULT", font=("Arial BOLD", 15), borderwidth=1, relief='solid', bg='yellow')
+        self.label1.grid(row=0, column=3, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.label2 = tk.Label(self, text="None", font=("Arial", 50), bg='orange')
+        self.label2.grid(row=1, column=3, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.label3 = tk.Label(self, text="NG POINT", font=("Arial BOLD", 15), borderwidth=1, relief='solid',
+                               bg='yellow')
+        self.label3.grid(row=2, column=3, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.listNGbox = tk.Listbox(self, selectmode=tk.SINGLE, bg='pink', borderwidth=1, relief='solid', heigh=15,
+                                    selectbackground='red')
+        self.listNGbox.grid(row=3, column=3, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.scroll = tk.Scrollbar(self, orient=tk.VERTICAL, borderwidth=1, relief='solid')
+        self.listNGbox['yscrollcommand'] = self.scroll.set
+        self.scroll.grid(row=3, column=3, sticky=tk.NS + tk.E)
+
+
+class StationInfor(tk.Frame):
+    def __init__(self, parent):
+        super().__init__(parent, bd=2, relief="groove")
+        self.grid()
+        self.columnconfigure(0, minsize=150, weight=1)
+        self.columnconfigure(1, minsize=100, weight=1)
+        self.columnconfigure(2, minsize=100, weight=1)
+        self.columnconfigure(3, minsize=100, weight=1)
+        self.columnconfigure(4, minsize=150, weight=1)
+        self.columnconfigure(5, minsize=150, weight=1)
+        self.columnconfigure(6, minsize=150, weight=1)
+
+        self.rowconfigure(0, minsize=50, weight=1)
+        self.rowconfigure(1, minsize=50, weight=1)
+
+        self.label_1 = tk.Label(self, text="Unit:", font=("Arial", 20), fg='orange')
+        self.label_1.grid(column=0, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+        self.label_4 = tk.Label(self, text="DRIVER T765MC", font=("bold", 20), fg='gray')
+        self.label_4.grid(column=1, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.label_2 = tk.Label(self, text="Body No:", font=("Arial", 20), fg='orange')
+        self.label_2.grid(column=2, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+        self.label_5 = tk.Label(self, text="None", font=("Arial", 20))
+        self.label_5.grid(column=3, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.label_3 = tk.Label(self, text="Time check:", font=("Arial", 20), fg='orange')
+        self.label_3.grid(column=0, row=1, sticky=tk.N + tk.S + tk.E + tk.W)
+        self.label_6 = tk.Label(self, text="00", font=("Arial", 20))
+        self.label_6.grid(column=1, row=1, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.label_20 = tk.Label(self, text="Destination:", font=("Arial", 20), fg='orange')
+        self.label_20.grid(column=2, row=1, sticky=tk.N + tk.S + tk.E + tk.W)
+        self.label_7 = tk.Label(self, text="None", font=("Arial", 20))
+        self.label_7.grid(column=3, row=1, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.label_8 = tk.Label(self, text="Q'ty OK", font=("Arial", 20), fg='green')
+        self.label_8.grid(column=4, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+        self.label_11 = tk.Label(self, text="None", font=("Arial", 20))
+        self.label_11.grid(column=4, row=1, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.label_9 = tk.Label(self, text="Q'ty NG", font=("Arial", 20), fg='red')
+        self.label_9.grid(column=5, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+        self.label_12 = tk.Label(self, text="None", font=("Arial", 20))
+        self.label_12.grid(column=5, row=1, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.label_10 = tk.Label(self, text="Total Check", font=("Arial", 20), fg='orange')
+        self.label_10.grid(column=6, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+        self.label_13 = tk.Label(self, text="None", font=("Arial", 20), bd='12')
+        self.label_13.grid(column=6, row=1, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.label_18 = tk.Label(self, text=" ", font=("Arial", 20), fg='blue')
+        self.label_18.grid(column=7, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+
+class Buttom_frame(tk.Frame):
+    def __init__(self, parent):
+        super().__init__(parent, bd=5, relief="groove")
+        self.grid()
+        self.columnconfigure(0, minsize=10, weight=1)
+        self.columnconfigure(1, minsize=10, weight=1)
+        self.columnconfigure(2, minsize=10, weight=1)
+        self.columnconfigure(3, minsize=10, weight=1)
+        self.columnconfigure(4, minsize=10, weight=1)
+        self.columnconfigure(5, minsize=10, weight=1)
+        self.columnconfigure(6, minsize=10, weight=1)
+        self.columnconfigure(7, minsize=10, weight=1)
+
+        self.rowconfigure(0, minsize=50, weight=1)
+        self.rowconfigure(1, minsize=50, weight=1)
+
+        self.cam0 = tk.Button(self, text="CAM 0", fg='YELLOW', bg='green', width=10, height=2, command=self.hienthicam0)
+        self.cam0.grid(column=0, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.cam1 = tk.Button(self, text="CAM 1", fg='YELLOW', bg='green', width=10, height=2, command=self.hienthicam1)
+        self.cam1.grid(column=1, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.cam2 = tk.Button(self, text="CAM 2", fg='YELLOW', bg='green', width=10, height=2, command=self.hienthicam2)
+        self.cam2.grid(column=2, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.cam3 = tk.Button(self, text="CAM 3", fg='YELLOW', bg='green', width=10, height=2, command=self.hienthicam3)
+        self.cam3.grid(column=3, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.cam4 = tk.Button(self, text="CAM 4", fg='YELLOW', bg='green', width=10, height=2, command=self.hienthicam4)
+        self.cam4.grid(column=4, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.cam5 = tk.Button(self, text="CAM 5", fg='YELLOW', bg='green', width=10, height=2, command=self.hienthicam5)
+        self.cam5.grid(column=5, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.cam6 = tk.Button(self, text="CAM 6", fg='YELLOW', bg='green', width=10, height=2, command=self.hienthicam6)
+        self.cam6.grid(column=6, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.cam7 = tk.Button(self, text="CAM 7", fg='YELLOW', bg='green', width=10, height=2, command=self.hienthicam7)
+        self.cam7.grid(column=7, row=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+    def xlcam0(self):
+        pass
+
+    def hienthicam0(self):
+        print('hienthicam0')
+        try:
+            if app_ui.so_nut_an[0] is not None:
+                cv2.putText(app_ui.so_nut_an[0], 'CAM 0', (100, 100), cv2.FONT_HERSHEY_COMPLEX, 2, (0, 255, 255), 2,
+                            cv2.LINE_AA)
+                im = cv2.cvtColor(app_ui.so_nut_an[0], cv2.COLOR_BGR2RGB)
+                rs_im = cv2.resize(im, (1050, 510))
+                ima = Image.fromarray(rs_im)
+                new = ImageTk.PhotoImage(ima)
+                app_ui.widget_result_check.label_image_1.configure(image=new)
+                app_ui.widget_result_check.label_image_1.image = new
+            else:
+                print("Camera 0 image is not available.")
+        except:
+            print(traceback.format_exc())
+
+    def hienthicam1(self):
+        print('hienthicam1')
+        try:
+            if app_ui.so_nut_an[1] is not None:
+                cv2.putText(app_ui.so_nut_an[1], 'CAM 1', (100, 100), cv2.FONT_HERSHEY_COMPLEX, 2, (0, 255, 255), 2, cv2.LINE_AA)
+                im = cv2.cvtColor(app_ui.so_nut_an[1], cv2.COLOR_BGR2RGB)
+                rs_im = cv2.resize(im, (1050, 510))
+                ima = Image.fromarray(rs_im)
+                new = ImageTk.PhotoImage(ima)
+                app_ui.widget_result_check.label_image_1.configure(image=new)
+                app_ui.widget_result_check.label_image_1.image = new  # Giữ tham chiếu để tránh bị xóa bởi garbage collector
+            else:
+                print("Camera 1 image is not available.")
+        except:
+            print(traceback.format_exc())
+
+    def hienthicam2(self):
+        print('hienthicam2')
+        try:
+            if app_ui.so_nut_an[2] is not None:
+                cv2.putText(app_ui.so_nut_an[2], 'CAM 2', (100, 100), cv2.FONT_HERSHEY_COMPLEX, 2, (0, 255, 255), 2, cv2.LINE_AA)
+                im = cv2.cvtColor(app_ui.so_nut_an[2], cv2.COLOR_BGR2RGB)
+                rs_im = cv2.resize(im, (1050, 510))
+                ima = Image.fromarray(rs_im)
+                new = ImageTk.PhotoImage(ima)
+                app_ui.widget_result_check.label_image_1.configure(image=new)
+                app_ui.widget_result_check.label_image_1.image = new
+            else:
+                print("Camera 2 image is not available.")
+        except:
+            print(traceback.format_exc())
+
+    def hienthicam3(self):
+        print('hienthicam3')
+        try:
+            if app_ui.so_nut_an[3] is not None:
+                cv2.putText(app_ui.so_nut_an[3], 'CAM 3', (100, 100), cv2.FONT_HERSHEY_COMPLEX, 2, (0, 255, 255), 2, cv2.LINE_AA)
+                im = cv2.cvtColor(app_ui.so_nut_an[3], cv2.COLOR_BGR2RGB)
+                rs_im = cv2.resize(im, (1050, 510))
+                ima = Image.fromarray(rs_im)
+                new = ImageTk.PhotoImage(ima)
+                app_ui.widget_result_check.label_image_1.configure(image=new)
+                app_ui.widget_result_check.label_image_1.image = new  # Giữ tham chiếu để tránh bị xóa bởi garbage collector
+            else:
+                print("Camera 3 image is not available.")
+        except:
+            print(traceback.format_exc())
+
+    def hienthicam4(self):
+        print('hienthicam4')
+        try:
+            if app_ui.so_nut_an[4] is not None:
+                cv2.putText(app_ui.so_nut_an[4], 'CAM 4', (100, 100), cv2.FONT_HERSHEY_COMPLEX, 2, (0, 255, 255), 2, cv2.LINE_AA)
+                im = cv2.cvtColor(app_ui.so_nut_an[4], cv2.COLOR_BGR2RGB)
+                rs_im = cv2.resize(im, (1050, 510))
+                ima = Image.fromarray(rs_im)
+                new = ImageTk.PhotoImage(ima)
+                app_ui.widget_result_check.label_image_1.configure(image=new)
+                app_ui.widget_result_check.label_image_1.image = new  # Giữ tham chiếu để tránh bị xóa bởi garbage collector
+            else:
+                print("Camera 4 image is not available.")
+        except:
+            print(traceback.format_exc())
+
+    def hienthicam5(self):
+        print('hienthicam5')
+        try:
+            if app_ui.so_nut_an[5] is not None:
+                cv2.putText(app_ui.so_nut_an[5], 'CAM 5', (100, 100), cv2.FONT_HERSHEY_COMPLEX, 2, (0, 255, 255), 2, cv2.LINE_AA)
+                im = cv2.cvtColor(app_ui.so_nut_an[5], cv2.COLOR_BGR2RGB)
+                rs_im = cv2.resize(im, (1050, 510))
+                ima = Image.fromarray(rs_im)
+                new = ImageTk.PhotoImage(ima)
+                app_ui.widget_result_check.label_image_1.configure(image=new)
+                app_ui.widget_result_check.label_image_1.image = new  # Giữ tham chiếu để tránh bị xóa bởi garbage collector
+            else:
+                print("Camera 5 image is not available.")
+        except:
+            print(traceback.format_exc())
+
+    def hienthicam6(self):
+        print('hienthicam6')
+        try:
+            if app_ui.so_nut_an[6] is not None:
+                cv2.putText(app_ui.so_nut_an[6], 'CAM 6', (100, 100), cv2.FONT_HERSHEY_COMPLEX, 2, (0, 255, 255), 2, cv2.LINE_AA)
+                im = cv2.cvtColor(app_ui.so_nut_an[6], cv2.COLOR_BGR2RGB)
+                rs_im = cv2.resize(im, (1050, 510))
+                ima = Image.fromarray(rs_im)
+                new = ImageTk.PhotoImage(ima)
+                app_ui.widget_result_check.label_image_1.configure(image=new)
+                app_ui.widget_result_check.label_image_1.image = new  # Giữ tham chiếu để tránh bị xóa bởi garbage collector
+            else:
+                print("Camera 6 image is not available.")
+        except:
+            print(traceback.format_exc())
+
+    def hienthicam7(self):
+        print('hienthicam7')
+        try:
+            if app_ui.so_nut_an[7] is not None:
+                cv2.putText(app_ui.so_nut_an[7], 'CAM 7', (100, 100), cv2.FONT_HERSHEY_COMPLEX, 2, (0, 255, 255), 2, cv2.LINE_AA)
+                im = cv2.cvtColor(app_ui.so_nut_an[7], cv2.COLOR_BGR2RGB)
+                rs_im = cv2.resize(im, (1050, 510))
+                ima = Image.fromarray(rs_im)
+                new = ImageTk.PhotoImage(ima)
+                app_ui.widget_result_check.label_image_1.configure(image=new)
+                app_ui.widget_result_check.label_image_1.image = new  # Giữ tham chiếu để tránh bị xóa bởi garbage collector
+            else:
+                print("Camera 7 image is not available.")
+        except:
+            print(traceback.format_exc())
+
+
+class Main_Application(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        # self.start = time.time()
+        self.title("Jig check Driver Unit")
+        self.geometry('1200x900')
+        self.grid()
+        self.rowconfigure(0, minsize=100, weight=1)
+        self.rowconfigure(1, minsize=500, weight=1)
+        self.rowconfigure(2, minsize=100, weight=1)
+        self.columnconfigure(0, minsize=800, weight=1)
+        self.widget_station_infor = StationInfor(self)
+        self.widget_station_infor.grid(row=0, column=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.widget_result_check = ResultCheck(self)
+        self.widget_result_check.grid(row=1, column=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.widget_buttom = Buttom_frame(self)
+        self.widget_buttom.grid(row=2, column=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.chup_vi_tri = 0
+        self.so_cam_da_chup = 0
+        self.camera_counter_lock = threading.Lock()
+        self.xl = 0
+        self.ng = 0
+        self.lanxl = 0
+        self.barcodes = None
+        # self.databacode=None
+        self.queue_xl_anh = queue.Queue()
+        self.results_queue = queue.Queue()
+        self.list_ng = []
+        self.finish = 0
+        self.so_nut_an = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        self.stop = False
+        self.kq_ng = 0
+        self.D_NG = 0
+        self.start = False
+        self.load_camera_from_ipconfig()
+        self.init_all_cameras()
+        self.Init_load_all_models()
+        self.warmup_all_models()
+        self.Init_load_toado()
+        self.lable_ng = None
+        self.qty_ok = 0
+        self.qty_ng = 0
+        self.qty_all = 0
+        self.start_time = None
+        self.lable_ng = []
+        self.ng_points = []  # Danh sách điểm lỗi (nếu có)
+        self.gui_kq = False
+        self.gui_kq_cam8 = False
+        self.cam_ng_set = set()
+        self.ser = serial.Serial(port='COM1', baudrate=9600, timeout=10)
+        self.xoafile()
+        self.load_total_check()
+        self.last_reset_date = datetime.now().date()  # Theo dõi ngày reset cuối
+        # Khởi chạy thread kiểm tra 7h30
+        reset_thread = threading.Thread(target=self.check_reset_at_7h30, daemon=True)
+        reset_thread.start()
+
+        self.executor = ThreadPoolExecutor(max_workers=30)
+
+    def load_total_check(self):
+        try:
+            with open("point_config/config.json", "r") as f:
+                data = json.load(f)
+                self.qty_all = data.get("total_check", 0)
+                self.qty_ok = data.get("qty_ok", 0)
+                self.qty_ng = data.get("qty_ng", 0)
+
+                # Đọc ngày reset cuối (nếu không có, dùng hôm nay)
+                last_reset_str = data.get("last_reset_date", "")
+                self.last_reset_date = (
+                    datetime.strptime(last_reset_str, "%Y-%m-%d").date()
+                    if last_reset_str
+                    else datetime.now().date()
+                )
+
+                # Nếu hiện tại đã qua 7h30 của ngày mới và chưa reset -> reset giá trị
+                now = datetime.now()
+                if now.time() >= dt_time(7, 30, 0) and now.date() != self.last_reset_date:
+                    self.qty_all, self.qty_ok, self.qty_ng = 0, 0, 0
+                    self.last_reset_date = now.date()
+                    self.save_total_check()  # Lưu lại ngay sau khi reset
+
+                # Cập nhật UI
+                self.widget_station_infor.label_11.config(text=self.qty_ok)
+                self.widget_station_infor.label_12.config(text=self.qty_ng)
+                self.widget_station_infor.label_13.config(text=self.qty_all)
+
+        except (FileNotFoundError, json.JSONDecodeError, ValueError):
+            self.qty_all, self.qty_ok, self.qty_ng = 0, 0, 0
+            self.last_reset_date = datetime.now().date()
+
+    def warmup_yolo_openvino(self, model, imgsz=160, batch=1, n_runs=2):
+        """
+        Warm-up ĐÚNG cho YOLO OpenVINO
+        """
+        dummy = np.zeros(
+            (batch, imgsz, imgsz, 3),
+            dtype=np.uint8
+        )
+
+        for _ in range(n_runs):
+            model.predict(
+                source=dummy,
+                imgsz=imgsz,
+                batch=batch,
+                conf=0.01,
+                verbose=False
+            )
+
+    def warmup_all_models(self):
+        print("🔥 WARMUP ALL MODELS (OPENVINO SEQUENTIAL) START")
+
+        all_models = [
+            self.model_c0_d0_sim,self.model_c0_d1_sim, self.model_c0_d2_sim,
+            self.model_c1_d0_sim, self.model_c1_d1_sim,
+            self.model_c2_d0_sim, self.model_c2_d1_sim, self.model_c2_d2_sim,
+            self.model_c3_d0_sim, self.model_c3_d1_sim, self.model_c3_d2_sim, self.model_c3_d3_sim,self.model_c3_d4_sim, self.model_c3_d5_sim, self.model_c3_d6_sim, self.model_c3_d7_sim,
+            self.model_c4_d0_sim, self.model_c4_d1_sim, self.model_c4_d2_sim,
+            self.model_c5_d0_sim,
+            self.model_c6_d0_sim, self.model_c6_d1_sim, self.model_c6_d2_sim, self.model_c6_d3_sim,
+            self.model_c6_d4_sim, self.model_c6_d5_sim,
+            self.model_c7_d0_sim,
+        ]
+
+        all_models = [m for m in all_models if m is not None]
+
+        for i, model in enumerate(all_models):
+            print(f"⚙️ Warm-up model {i + 1}/{len(all_models)}")
+            self.warmup_yolo_openvino(
+                model,
+                imgsz=160,
+                batch=1,  # giống inference thật
+                n_runs=2
+            )
+
+        print("🔥 WARMUP ALL MODELS DONE")
+
+
+    def save_total_check(self):
+        data = {
+            "total_check": self.qty_all,
+            "qty_ok": self.qty_ok,
+            "qty_ng": self.qty_ng,
+            "last_reset_date": self.last_reset_date.strftime("%Y-%m-%d")  # Lưu ngày reset
+        }
+        with open("point_config/config.json", "w") as f:
+            json.dump(data, f)
+
+    def load_camera_from_ipconfig(self):
+        try:
+            txt = "point_config/id_cam.txt"
+            with open(txt, 'r') as file:
+                lines = file.readlines()
+                self.cam0 = int(lines[0].strip().split(':')[1])
+                self.cam1 = int(lines[1].strip().split(':')[1])
+                self.cam2 = int(lines[2].strip().split(':')[1])
+                self.cam3 = int(lines[3].strip().split(':')[1])
+                self.cam4 = int(lines[4].strip().split(':')[1])
+                self.cam5 = int(lines[5].strip().split(':')[1])
+                self.cam6 = int(lines[6].strip().split(':')[1])
+                self.cam7 = int(lines[7].strip().split(':')[1])
+                self.cam8 = int(lines[8].strip().split(':')[1])
+
+                print(f'{self.cam0},{self.cam1},{self.cam2},{self.cam3},{self.cam4},{self.cam5},{self.cam6},{self.cam7}')
+        except:
+            print(traceback.format_exc())
+
+    def load_model(self, model_path):
+        print('load model')
+        return YOLO(model_path, task='classify')
+
+    def load_toado(self, path):
+        with open(path) as f:
+            lines = f.readlines()[0:]
+            return [json.loads(line.strip()) for line in lines]
+
+    def Init_load_toado(self):
+        try:
+            with ThreadPoolExecutor(max_workers=20) as executor:
+                self.toado_c0_sim = executor.submit(self.load_toado, 'point_config/cam0vt1.txt').result()
+                self.toado_c1_sim = executor.submit(self.load_toado, 'point_config/cam1vt1.txt').result()
+                self.toado_c2_sim = executor.submit(self.load_toado, 'point_config/cam2vt1.txt').result()
+                self.toado_c3_sim = executor.submit(self.load_toado, 'point_config/cam3vt1.txt').result()
+                self.toado_c4_sim = executor.submit(self.load_toado, 'point_config/cam4vt1.txt').result()
+                self.toado_c5_sim = executor.submit(self.load_toado, 'point_config/cam5vt1.txt').result()
+                self.toado_c6_sim = executor.submit(self.load_toado, 'point_config/cam6vt1.txt').result()
+                self.toado_c7_sim = executor.submit(self.load_toado, 'point_config/cam7vt1.txt').result()
+                self.toado_c8_sim = executor.submit(self.load_toado, 'point_config/cam8vt1.txt').result()  # check muc
+
+        except:
+            print(traceback.format_exc())
+
+    def Init_load_all_models(self):
+        try:
+            with ThreadPoolExecutor(max_workers=30) as executor:
+                self.model_c0_d0_sim = executor.submit(self.load_model, r"model/cam0_1_openvino_model").result()
+                self.model_c0_d1_sim = executor.submit(self.load_model, r"model/cam0_2_openvino_model").result()
+                self.model_c0_d2_sim = executor.submit(self.load_model, r"model/cam0_3_openvino_model").result()
+
+                self.model_c1_d0_sim = executor.submit(self.load_model, r"model/cam1_0_openvino_model").result()
+                self.model_c1_d1_sim = executor.submit(self.load_model, r"model/cam1_1_openvino_model").result()
+
+                self.model_c2_d0_sim = executor.submit(self.load_model, r"model/cam2_1_openvino_model").result()
+                self.model_c2_d1_sim = executor.submit(self.load_model, r"model/cam2_2_openvino_model").result()
+                self.model_c2_d2_sim = executor.submit(self.load_model, r"model/cam2_3_openvino_model").result()
+
+                self.model_c3_d0_sim = executor.submit(self.load_model, r"model/cam3_0_openvino_model").result()
+                self.model_c3_d1_sim = executor.submit(self.load_model, r"model/cam3_2_openvino_model").result()
+                self.model_c3_d2_sim = executor.submit(self.load_model, r"model/cam3_3_openvino_model").result()
+                self.model_c3_d3_sim = executor.submit(self.load_model, r"model/cam3_4_openvino_model").result()
+                self.model_c3_d4_sim = executor.submit(self.load_model, r"model/cam3_5_openvino_model").result()
+                self.model_c3_d5_sim = executor.submit(self.load_model, r"model/cam3_6_openvino_model").result()
+                self.model_c3_d6_sim = executor.submit(self.load_model, r"model/cam3_7_openvino_model").result()
+                self.model_c3_d7_sim = executor.submit(self.load_model, r"model/cam3_8_openvino_model").result()
+
+                self.model_c4_d0_sim = executor.submit(self.load_model, r"model/cam4_1_openvino_model").result()
+                self.model_c4_d1_sim = executor.submit(self.load_model, r"model/cam4_2_openvino_model").result()
+                self.model_c4_d2_sim = executor.submit(self.load_model, r"model/cam4_3_openvino_model").result()
+
+                self.model_c5_d0_sim = executor.submit(self.load_model, r"model/cam5_openvino_model").result()
+
+                self.model_c6_d0_sim = executor.submit(self.load_model, r"model/cam6_1_openvino_model").result()
+                self.model_c6_d1_sim = executor.submit(self.load_model, r"model/cam6_2_openvino_model").result()
+                self.model_c6_d2_sim = executor.submit(self.load_model, r"model/cam6_3_openvino_model").result()
+                self.model_c6_d3_sim = executor.submit(self.load_model, r"model/cam6_4_openvino_model").result()
+                self.model_c6_d4_sim = executor.submit(self.load_model, r"model/cam6_5_openvino_model").result()
+                self.model_c6_d5_sim = executor.submit(self.load_model, r"model/cam6_6_openvino_model").result()
+
+                self.model_c7_d0_sim = executor.submit(self.load_model, r"model/cam7_openvino_model").result()
+
+                self.model_c8_sim = executor.submit(self.load_model, r"model/cam8_1406_openvino_model").result()
+        except:
+            print(traceback.format_exc())
+
+    def Init_camera(self, cam_index):
+        print(cam_index)
+        cap = cv2.VideoCapture(cam_index, cv2.CAP_DSHOW)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 2)
+        if cap.isOpened():
+            print(f' mở cam {cam_index} ok')
+            return cap
+        else:
+            print(f' mở cam {cam_index} NG')
+
+    def kiemtra_xoafile(self,duongdan):
+        danh_sach_file = os.listdir(duongdan)
+        for tenfile in danh_sach_file:
+            duong_dan_file = os.path.join(duongdan, tenfile)
+            print(duong_dan_file)
+            thoi_gian_tao = os.path.getctime(duong_dan_file)
+            ngay_tao = datetime.fromtimestamp(thoi_gian_tao)
+            print(ngay_tao)
+            ngayconlai = datetime.now() - ngay_tao
+            if datetime.now() - ngay_tao > timedelta(15):
+                print(f'{duong_dan_file} qua lau')
+                shutil.rmtree(duong_dan_file)
+                print(f'{duong_dan_file}_da xoa')
+            else:
+                print(f'{duong_dan_file}_chua du ngay con {timedelta(15) - ngayconlai}')
+
+    def xoafile(self):
+        duongdan = r"E:\save_all_file"
+        duongdan1 = r"E:\save_file_ng"
+        self.kiemtra_xoafile(duongdan)
+        self.kiemtra_xoafile(duongdan1)
+
+    def init_all_cameras(self):
+        with ThreadPoolExecutor(max_workers=8) as executor:  # Đảm bảo số worker đúng
+            self.cap0, self.cap1, self.cap2, self.cap3, self.cap4, self.cap5, self.cap6, self.cap7, self.cap8 = executor.map(self.Init_camera,
+                                                                                                       [self.cam0,
+                                                                                                        self.cam1,
+                                                                                                        self.cam2,
+                                                                                                        self.cam3,
+                                                                                                        self.cam4,
+                                                                                                        self.cam5,
+                                                                                                        self.cam6,
+                                                                                                        self.cam7,
+                                                                                                        self.cam8])
+
+    def thuchien(self, event=None):
+            try:
+                cv2.destroyAllWindows()
+                self.start = True
+                self.start_time = time.time()
+                self.widget_result_check.label_image_1.configure(text="Starting check", image='')
+                self.widget_station_infor.label_5.configure(text="NONE", fg='blue')
+                self.widget_result_check.label2.configure(text="None", bg='blue')
+                self.widget_result_check.listNGbox.delete(0, tk.END)
+                self.list_ng.clear()
+                self.queue_xl_anh.queue.clear()
+                self.so_cam_da_chup = 0
+                self.chup_vi_tri = 0
+                self.widget_result_check.listNGbox.delete(0, tk.END)
+                self.step_cam = 0
+                self.xl = 0
+                self.ng = 0
+                self.lanxl = 0
+                self.dem = 0
+                self.D_NG = 0
+                self.finish = 0
+                self.kq_ng = 0
+                self.stop = True
+                self.barcodes = None
+                # self.databacode = None
+                self.lable_ng = []
+                print(f'xllllllllllllllll={self.lanxl}')
+                self.executor.submit(self.process_camera_1)
+                dem_time = threading.Thread(target=self.demtime)
+                dem_time.start()
+            except:
+                print(traceback.format_exc())
+
+    def process_camera_1(self):
+        try:
+            print('process_camera_1')
+            if len(self.list_ng) > 0:
+                self.list_ng.clear()
+
+            if self.so_cam_da_chup > 0:
+                self.so_cam_da_chup = 0
+
+            modelcam0 = (self.model_c0_d0_sim, self.model_c0_d1_sim, self.model_c0_d2_sim)
+            modelcam1 = (self.model_c1_d0_sim, self.model_c1_d1_sim)
+            modelcam2 = (self.model_c2_d0_sim, self.model_c2_d1_sim, self.model_c2_d2_sim)
+            modelcam3 = (self.model_c3_d0_sim, self.model_c3_d1_sim, self.model_c3_d2_sim, self.model_c3_d3_sim,
+                         self.model_c3_d4_sim, self.model_c3_d5_sim, self.model_c3_d6_sim, self.model_c3_d7_sim)
+            modelcam4 = (self.model_c4_d0_sim, self.model_c4_d1_sim, self.model_c4_d2_sim)
+            modelcam5 = self.model_c5_d0_sim
+            modelcam6 = (self.model_c6_d0_sim, self.model_c6_d1_sim, self.model_c6_d2_sim, self.model_c6_d3_sim,
+                         self.model_c6_d4_sim, self.model_c6_d5_sim)
+            modelcam7 = self.model_c7_d0_sim
+
+            self.executor.submit(self.capture_and_process, 0, self.cap0, self.toado_c0_sim, *modelcam0)
+            self.executor.submit(self.capture_and_process, 1, self.cap1, self.toado_c1_sim, *modelcam1)
+            self.executor.submit(self.capture_and_process, 2, self.cap2, self.toado_c2_sim, *modelcam2)
+            self.executor.submit(self.capture_and_process, 3, self.cap3, self.toado_c3_sim, *modelcam3)
+            self.executor.submit(self.capture_and_process, 4, self.cap4, self.toado_c4_sim, *modelcam4)
+            self.executor.submit(self.capture_and_process, 5, self.cap5, self.toado_c5_sim, modelcam5)
+            self.executor.submit(self.capture_and_process, 6, self.cap6, self.toado_c6_sim, *modelcam6)
+            self.executor.submit(self.capture_and_process, 7, self.cap7, self.toado_c7_sim, modelcam7)
+
+        except:
+            print(traceback.format_exc())
+
+    def capture_and_process(self, cam_so, cap, toado, *models):
+        print(f'cam {cam_so}')
+        try:
+            ret, _ = cap.read()
+            if ret:
+                ret, frame = cap.read()
+                self.queue_xl_anh.put((frame, cam_so, toado, *models))
+                self.so_cam_da_chup += 1
+                self.save_picture(cam_so, frame)
+                print(f'so cam da chup {self.so_cam_da_chup}')
+                if self.so_cam_da_chup == 8:
+                    self.so_cam_da_chup = 0
+                    print('chup du 8 cam')
+                    self.executor.submit(self.xl_queue)
+                    self.finish = 1
+            else:
+                print(f'khong doc dươc cam {cam_so}')
+                messagebox.showinfo("Cảnh Báo !!", f"Cam {cam_so} NG")
+
+        except:
+            print(traceback.format_exc())
+
+    def capture_and_process_cam8(self, cap, toado, model):
+        print(f'capture_and_process_cam8')
+        try:
+            ret, _ = cap.read()
+            if ret:
+                ret, frame = cap.read()
+                for point in toado:
+                    crop_image = frame[point["Y"]:point["Y"] + point["SIZE"], point["X"]:point["X"] + point["SIZE"]]
+                    results = model.predict(crop_image, imgsz=160)
+                    result = results[0].probs.data.cpu().numpy()
+                    _class = np.argmax(result, axis=0)
+                    _prob = round(result[_class], 4)
+                    _name = results[0].names[_class]
+                    self.executor.submit(self.guikqok_cam8)
+                    # if 'NG' in _name:
+                    #     cv2.rectangle(frame, (point['X'], point['Y']),
+                    #                   (point['X'] + point['SIZE'], point['Y'] + point['SIZE']),
+                    #                   (0, 0, 255), 5)
+                    #     text = f"D_{point['POINT']}"
+                    #     cv2.putText(frame, text, (point['X'], point['Y']),
+                    #                 cv2.FONT_HERSHEY_COMPLEX, 1, (0, 255, 0), 1, cv2.LINE_AA)
+                    #     cao = self.widget_result_check.label_image_1.winfo_height()
+                    #     rong = self.widget_result_check.label_image_1.winfo_width()
+                    #     # Resize ảnh theo kích thước widget
+                    #     resized_image = cv2.resize(frame, (rong, cao), interpolation=cv2.INTER_AREA)
+                    #     self.update_image(resized_image)
+                    #     self.gui_kq_cam8 = True
+                    #     self.executor.submit(self.guikqng_cam8)
+                    #     # messagebox.showerror("WARRING!!", "Bút Hết Mực\n\nHãy Thay Bút!!!")
+                    #     return
+                    #
+                    # else:
+                    #     cv2.rectangle(frame, (point['X'], point['Y']),
+                    #                   (point['X'] + point['SIZE'], point['Y'] + point['SIZE']),
+                    #                   (0, 255, 0), 5)
+                    #     text = f"D_{point['POINT']}"
+                    #     cv2.putText(frame, text, (point['X'], point['Y']),
+                    #                 cv2.FONT_HERSHEY_COMPLEX, 1, (0, 255, 0), 1, cv2.LINE_AA)
+                    #     cao = self.widget_result_check.label_image_1.winfo_height()
+                    #     rong = self.widget_result_check.label_image_1.winfo_width()
+                    #     # Resize ảnh theo kích thước widget
+                    #     resized_image = cv2.resize(frame, (rong, cao), interpolation=cv2.INTER_AREA)
+                    #     self.update_image(resized_image)
+                    #     self.gui_kq_cam8 = True
+
+                    #     return
+
+            else:
+                print(f'khong doc dươc cam 8')
+                messagebox.showinfo("Cảnh Báo !!", f"Cam 8 NG")
+
+        except:
+            print(traceback.format_exc())
+
+    def save_picture(self, cam, frame):
+        try:
+            if frame is None or frame.size == 0:
+                print("Không thể lưu - Frame rỗng")
+                return
+
+            base_path = r"E:\save_all_file"
+            current_date = datetime.now().strftime("%Y-%m-%d")
+
+            folder_name = f'cam{cam}'
+
+            # Tạo đường dẫn lưu trữ: F:\save_all_file\<Ngày>\<Barcode>
+            save_path = os.path.join(base_path, current_date, folder_name)
+            os.makedirs(save_path, exist_ok=True)
+
+            # Tạo tên file với timestamp (để tránh trùng lặp)
+            timestamp = datetime.now().strftime("%H%M%S_%f")[:-3]
+            filename = f"{timestamp}.jpg"
+            file_path = os.path.join(save_path, filename)
+
+            cv2.imwrite(file_path, frame)
+            print(f"Đã lưu ảnh camera {cam} tại: {file_path}")
+
+        except Exception as e:
+            print(f"Lỗi khi lưu ảnh camera {cam}: {str(e)}")
+            traceback.print_exc()
+
+    def save_picture_ng(self, cam, frame):
+        try:
+            if frame is None or frame.size == 0:
+                print("Không thể lưu ảnh NG - Frame rỗng")
+                return
+
+            base_path = r"E:\save_file_ng"
+            current_date = datetime.now().strftime("%Y-%m-%d")
+
+            folder_name = f'cam{cam}'
+
+            save_path = os.path.join(base_path, current_date, folder_name, "NG_images")
+            os.makedirs(save_path, exist_ok=True)
+
+            timestamp = datetime.now().strftime("%H%M%S")
+            filename = f"NG_cam{cam}_{timestamp}.jpg"
+            file_path = os.path.join(save_path, filename)
+
+            cv2.imwrite(file_path, frame)
+            print(f"Đã lưu ảnh NG camera {cam} tại: {file_path}")
+
+        except Exception as e:
+            print(f"Lỗi khi lưu ảnh NG camera {cam}: {str(e)}")
+            traceback.print_exc()
+    # def save_picture(self, cam, frame):
+    #     try:
+    #         # Lấy ngày hiện tại theo định dạng YYYY-MM-DD
+    #         current_date = datetime.now().strftime("%Y-%m-%d")
+    #
+    #         # Đường dẫn chính
+    #         path = r"C:\Users\User\Desktop\saveall"
+    #
+    #         # Tạo thư mục theo ngày
+    #         date_folder = os.path.join(path, current_date)
+    #         os.makedirs(date_folder, exist_ok=True)
+    #
+    #         # Tạo thư mục camera trong thư mục ngày
+    #         cam_folder = os.path.join(date_folder, f'cam{cam}')
+    #         os.makedirs(cam_folder, exist_ok=True)
+    #
+    #         # # Tạo thư mục vị trí trong thư mục camera
+    #         # position_folder = os.path.join(cam_folder, f'VT_{self.chup_vi_tri}')
+    #         # os.makedirs(position_folder, exist_ok=True)
+    #
+    #         # Lấy danh sách các tệp ảnh hiện có trong thư mục vị trí
+    #         files = glob.glob(os.path.join(cam_folder, '*.jpg'))
+    #
+    #         # Tạo tên file mới dựa trên số lượng tệp hiện tại
+    #         new_file_name = os.path.join(cam_folder, f'{len(files) + 1}.jpg')
+    #
+    #         # Lưu ảnh
+    #         cv2.imwrite(new_file_name, frame)
+    #     except:
+    #         print(traceback.format_exc())
+    #
+    # def save_picture_ng(self, so_nut_an, frame):
+    #     try:
+    #         # Lấy ngày hiện tại theo định dạng YYYY-MM-DD
+    #         current_date = datetime.now().strftime("%Y-%m-%d")
+    #
+    #         # Đường dẫn chính
+    #         path = r"C:\Users\User\Desktop\saveng"
+    #
+    #         # Tạo thư mục theo ngày
+    #         date_folder = os.path.join(path, current_date)
+    #         os.makedirs(date_folder, exist_ok=True)
+    #
+    #         # Tạo thư mục camera
+    #         cam_folder = os.path.join(date_folder, f'cam{so_nut_an}')
+    #         os.makedirs(cam_folder, exist_ok=True)
+    #
+    #         # # Tạo thư mục theo vị trí trong thư mục camera
+    #         # position_folder = os.path.join(cam_folder, f'VT_{self.chup_vi_tri}')
+    #         # os.makedirs(position_folder, exist_ok=True)
+    #
+    #         # Lấy danh sách các tệp ảnh hiện có trong thư mục vị trí
+    #         files = glob.glob(os.path.join(cam_folder, '*.jpg'))
+    #
+    #         # Tạo tên file mới dựa trên số lượng tệp hiện tại
+    #         new_file_name = os.path.join(cam_folder, f'{len(files) + 1}.jpg')
+    #
+    #         # Lưu ảnh
+    #         cv2.imwrite(new_file_name, frame)
+    #     except:
+    #         print(traceback.format_exc())
+
+    def xl_queue(self):
+        print('xl_queue')
+        try:
+            while not self.queue_xl_anh.empty():
+                self.process_image(*self.queue_xl_anh.get())
+        except:
+            print(traceback.format_exc())
+
+    def process_image(self, frame, cam, toado, *models):
+        self.lanxl += 1
+        print(f'lan xu ly= {self.lanxl}')
+        try:
+            print(f'Processing image from camera {cam}.')
+            processed_frame = frame.copy()  # Avoid modifying original frame
+            for point in toado:
+                print(f'point :{point}')
+                crop_image = processed_frame[point["Y"]:point["Y"] + point["SIZE"], point["X"]:point["X"] + point["SIZE"]].copy()
+                if cam == 0:
+                    if point["POINT"] in [1, 2, 3, 4, 5]:
+                        self.moden = models[0]
+
+                    if point["POINT"] in [6, 7, 8, 9, 10]:
+                        self.moden = models[1]
+
+                    if point["POINT"] in [11, 12, 13]:
+                        self.moden = models[2]
+
+                elif cam == 1:
+                    if point["POINT"] in [1, 2, 3]:
+                        self.moden = models[0]
+
+                    if point["POINT"] in [4, 5, 6]:
+                        self.moden = models[1]
+
+                elif cam == 2:
+                    if point["POINT"] in [1, 2]:
+                        self.moden = models[0]
+
+                    if point["POINT"] in [3, 4]:
+                        self.moden = models[1]
+
+                    if point["POINT"] in [5, 6]:
+                        self.moden = models[2]
+
+                elif cam == 3:
+                    if point["POINT"] in [1, 2, 4, 5, 16]:
+                        self.moden = models[0]
+
+                    if point["POINT"] in [6, 7, 8, 9, 10]:
+                        self.moden = models[1]
+
+                    if point["POINT"] in [11, 12, 13, 14, 15]:
+                        self.moden = models[2]
+
+                    if point["POINT"] in [17, 19, 20, 24]:
+                        self.moden = models[3]
+
+                    if point["POINT"] in [18, 21, 22, 23, 25]:
+                        self.moden = models[4]
+
+                    if point["POINT"] in [26, 27, 28, 29, 30]:
+                        self.moden = models[5]
+
+                    if point["POINT"] in [31]:
+                        self.moden = models[6]
+
+                    if point["POINT"] in [3]:
+                        self.moden = models[7]
+
+                elif cam == 4:
+                    if point["POINT"] in [1, 2, 3, 4, 5]:
+                        self.moden = models[0]
+
+                    if point["POINT"] in [6, 7, 8, 9, 10]:
+                        self.moden = models[1]
+
+                    if point["POINT"] in [11, 12, 13]:
+                        self.moden = models[2]
+
+                elif cam == 5:
+                    if point["POINT"] in [1, 2, 3, 4]:
+                        self.moden = models[0]
+
+                elif cam == 6:
+                    if point["POINT"] in [1, 2, 3, 4, 5]:
+                        self.moden = models[0]
+
+                    if point["POINT"] in [6, 7, 8, 9]:
+                        self.moden = models[1]
+
+                    if point["POINT"] in [11, 13, 14, 15]:
+                        self.moden = models[2]
+
+                    if point["POINT"] in [16, 17, 18, 19, 20]:
+                        self.moden = models[3]
+
+                    if point["POINT"] in [22]:
+                        self.moden = models[4]
+
+                    if point["POINT"] in [21]:
+                        self.moden = models[5]
+
+                elif cam == 7:
+                    if point["POINT"] in [1, 2, 3]:
+                        self.moden = models[0]
+
+                results = self.moden.predict(crop_image, imgsz=160)
+                result = results[0].probs.data.cpu().numpy()
+                _class = np.argmax(result, axis=0)
+                _prob = round(result[_class], 4)
+                _name = results[0].names[_class]
+                status_icon = "✅" if "OK" in _name and _prob > 0.7 else "❌"
+                print(
+                    f"{status_icon} CAM{cam}_D{point['POINT']} | | Result: {_name} | Prob: {_prob} ({_prob * 100:.2f}%)")
+                # self.results_list.append((point, crop_image, _name, _prob, cam))
+                self.results_queue.put((processed_frame, point, crop_image, _name, _prob, cam))
+
+                if len(self.lable_ng) > 0:
+                    try:
+                        self.lable_ng.sort(key=lambda x: int(x.split('_')[1][3:]))
+                    except Exception as e:
+                        print(f"Lỗi khi sắp xếp lable_ng: {str(e)}")
+
+                # Kiểm tra nếu có khóa "NUTSO" thì lưu ảnh vào `so_nut_an`
+                if "NUTSO" in point:
+                    self.so_nut_an[point["NUTSO"]] = processed_frame
+                else:
+                    print("Khóa 'NUTSO' không tồn tại trong point")
+
+                # Sau khi xử lý xong, vẽ kết quả lên ảnh
+                while not self.results_queue.empty():
+                    processed_frame, point, crop_image, _name, _prob, cam = self.results_queue.get()
+                    self.draw_result_on_frame(processed_frame, crop_image, point, _name, _prob, cam)
+
+                # Cập nhật ảnh hiển thị trong giao diện
+            cao = self.widget_result_check.label_image_1.winfo_height()
+            rong = self.widget_result_check.label_image_1.winfo_width()
+            self.resized_image = cv2.resize(processed_frame, (rong, cao), interpolation=cv2.INTER_AREA)
+            self.update_image(self.resized_image)
+
+            if self.lanxl == 8:
+                print(f'lan xu ly =={self.lanxl}')
+                self.start = False
+                print('finishhhhhhhhhhhhhhhhhhhhhhhhhhhhhh simmmmmmmmmmmmmmmmmmm')
+
+                self.finish = 0
+                self.stop = False
+                if len(self.list_ng) > 0:
+                    try:
+                        print('KET QUA NG')
+                        self.kq_ng += 1
+                        self.lable_ng.sort(key=lambda x: int(x.split('_')[1][3:]))
+                        chuoi_label = "; ".join(self.lable_ng)
+                        print(chuoi_label)
+                        f = open(r"C:\Users\User\Desktop\luu_du_lieu.csv", 'a+')
+                        thoigian = datetime.now()
+                        kq = 'NG'
+                        f.write('{},{},{},\n'.format(kq, thoigian.strftime('%Y-%m-%d %H:%M:%S'), chuoi_label))
+                        print('daluu')
+                        f.close()
+                        self.qty_ng += 1
+                        self.qty_all += 1
+                        self.widget_station_infor.label_12.config(text=self.qty_ng)
+                        self.widget_station_infor.label_13.config(text=self.qty_all)
+
+                        self.gui_kq = True
+                        self.executor.submit(self.guikqng)
+                        self.display_results()
+                    except:
+                        print(traceback.format_exc())
+                else:
+                    try:
+                        print('KET QUA OK')
+                        self.lable_ng.sort(key=lambda x: int(x.split('_')[1][3:]))
+                        chuoi_label = "; ".join(self.lable_ng)
+                        print(chuoi_label)
+                        f = open(r"C:\Users\User\Desktop\luu_du_lieu.csv", 'a+')
+                        thoigian = datetime.now()
+                        kq = 'NG'
+                        f.write('{},{},{},\n'.format(kq, thoigian.strftime('%Y-%m-%d %H:%M:%S'), chuoi_label))
+                        print('daluu')
+                        f.close()
+                        self.qty_ok += 1
+                        self.qty_all += 1
+                        self.widget_station_infor.label_11.config(text=self.qty_ok)
+                        self.widget_station_infor.label_13.config(text=self.qty_all)
+                        self.gui_kq = True
+                        self.executor.submit(self.guikqok)
+                        self.display_results()
+                    except:
+                        print(traceback.format_exc())
+
+            # Update image only once after all processing is done
+            self.update_image(self.resized_image)
+
+        except:
+            print(traceback.format_exc())
+
+    def guikqok(self):
+        while self.gui_kq:
+            self.ser.write(b'\x33')
+            print('send 0x38')
+            time.sleep(0.3)
+
+    def guikqng(self):
+        while self.gui_kq:
+            self.ser.write(b'\x34')
+            print('send 0x39')
+            time.sleep(0.3)
+
+    def guikqok_cam8(self):
+        while self.gui_kq_cam8:
+            self.ser.write(b'\x35')
+            print('send 0x355555555555')
+            time.sleep(0.3)
+
+    def guikqng_cam8(self):
+        while self.gui_kq_cam8:
+            self.ser.write(b'\x36')
+            print('send 0x366666666666666')
+            time.sleep(0.3)
+
+    def update_image(self, frame):
+        # Chuyển ảnh từ BGR (OpenCV) sang RGB (Tkinter)
+        image = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
+        # Chuyển đổi ảnh OpenCV sang ảnh PIL
+        im_pil = Image.fromarray(image)
+
+        # Chuyển đổi ảnh PIL thành ảnh Tkinter
+        imgtk = ImageTk.PhotoImage(image=im_pil)
+
+        # Cập nhật ảnh vào label_image_1
+        self.widget_result_check.label_image_1.imgtk = imgtk  # Lưu tham chiếu ảnh
+        self.widget_result_check.label_image_1.configure(image=imgtk)  # Cập nhật ảnh mới
+        # Cập nhật giao diện người dùng ngay lập tức
+        self.update_idletasks()
+
+    def display_results(self):
+        end_time = time.time()
+        cycle_time = end_time - self.start_time
+        print(f'Cycle time: {cycle_time}s')
+        result = 'NG' if self.list_ng else 'OK'
+        self.widget_result_check.label2.configure(text=result, bg='red' if result == 'NG' else 'green')
+
+        for cam_id in range(8):
+            btn = getattr(self.widget_buttom, f'cam{cam_id}')
+            btn.configure(bg='red' if cam_id in self.cam_ng_set else 'green')
+
+        self.cam_ng_set.clear()
+
+    def draw_result_on_frame(self, frame, crop_image, point, _name, _prop, cam):
+        if 'OK' in _name and _prop > 0.7:
+            color = (0, 255, 0)  # Xanh lá cây
+        else:
+            self.list_ng.append(crop_image)
+            self.cam_ng_set.add(cam)
+            color = (0, 0, 255)  # Đỏ
+            self.D_NG = 1  # Bật biến NG lên
+            self.lable_ng.append(f'D{point["POINT"]}' + '_' + f'CAM{cam}')
+            text1 = f"D{point['POINT']}_CAM {point['socam']}_WSD: {point['WSD']}"
+            self.widget_result_check.listNGbox.insert('end', text1)
+            self.save_picture_ng(cam, frame)
+
+        cv2.rectangle(frame, (point['X'], point['Y']), (point['X'] + point['SIZE'], point['Y'] + point['SIZE']), color,
+                      5)
+        text = f"D_{point['POINT']}"
+        cv2.putText(frame, text, (point['X'], point['Y']), cv2.FONT_HERSHEY_COMPLEX, 1, (0, 255, 0), 1, cv2.LINE_AA)
+
+    def on_closing(self):
+        self.cap0.release()
+        self.cap1.release()
+        self.cap2.release()
+        self.cap3.release()
+        self.cap4.release()
+        self.cap5.release()
+        self.cap6.release()
+        self.cap7.release()
+        self.cap8.release()
+        self.save_total_check()
+        print('close all cam')
+        self.executor.shutdown(wait=False)
+        super().destroy()
+
+    def bat_dau(self):
+        print('bat dau nhe')
+        try:
+            if self.start==False:
+                app_ui.bind("<q>", self.thuchien)
+            else:
+                print('chuong trình dang chay')
+        except:
+            print(traceback.format_exc())
+
+    def demtime(self):
+        def update_timer():
+            if self.stop:  # Kiểm tra trạng thái
+                self.dem += 1
+                self.update_label()
+                self.after(1000, update_timer)  # Gọi lại sau 1 giây (1000 ms)
+        # Bắt đầu cập nhật
+        update_timer()
+
+    def update_label(self):
+        self.widget_station_infor.label_6.configure(text=str(self.dem) + " s")
+
+    def show_image_click_list(self, event):
+        selected_index = app_ui.widget_result_check.listNGbox.curselection()
+
+        if not selected_index:
+            print("Không có mục nào được chọn.")
+            return  # Thoát khỏi hàm nếu không có mục nào được chọn
+
+        i = selected_index[0]
+
+        if i > len(self.list_ng):  # Kiểm tra nếu i vượt quá index hợp lệ
+            print(f"Lỗi: chỉ số {i} vượt quá phạm vi của list_ng (độ dài {len(self.list_ng)})")
+            return
+
+        # Đóng ảnh trước đó
+        cv2.destroyAllWindows()
+
+        # Lấy ảnh từ list_ng
+        crop_image = self.list_ng[i]
+
+        # Resize ảnh
+        image = cv2.resize(crop_image, (160, 160), interpolation=cv2.INTER_LINEAR)
+
+        # Lấy tên của mục được chọn
+        selected_lang = app_ui.widget_result_check.listNGbox.get(i)
+
+        # Hiển thị ảnh
+        cv2.imshow(selected_lang, image)
+        cv2.waitKey(1)
+
+    def print_running_threads(self):
+        threads = threading.enumerate()  # Lấy danh sách các luồng đang chạy
+        print(f"🧵 Số luồng đang chạy: {len(threads)}")
+        for thread in threads:
+            print(f"🔹 {thread.name} (Daemon: {thread.daemon})")
+
+    def check_reset_at_7h30(self):
+        """Tự động reset giá trị về 0 lúc 7h30 sáng"""
+        while True:
+            now = datetime.now()
+            # Kiểm tra nếu là 7h30 và chưa reset trong ngày này
+            if now.time() >= dt_time(7, 30, 0) and now.date() != self.last_reset_date:
+                self.qty_all = 0
+                self.qty_ok = 0
+                self.qty_ng = 0
+                self.last_reset_date = now.date()  # Đánh dấu đã reset
+                self.save_total_check()  # Lưu ngay lập tức
+                print("Đã reset giá trị về 0 lúc 7h30 sáng")
+
+                # Cập nhật UI ngay lập tức
+                self.widget_station_infor.label_11.config(text=self.qty_ok)
+                self.widget_station_infor.label_12.config(text=self.qty_ng)
+                self.widget_station_infor.label_13.config(text=self.qty_all)
+
+            time.sleep(60)  # Kiểm tra mỗi 60 giây
+
+    def read_serial(self):
+        print('cho cum vao an start')
+        while True:
+            try:
+                data = self.ser.read(1)
+                if data == b'\x01':  # kiem tra ket noi
+                    print(f'data={data}')
+                    data = 0
+                    self.ser.write(b'\x30')
+
+                if data == b'\x02':  # bat dau check
+                    print(f'data={data}')
+                    data = 0
+                    self.thuchien()
+
+                if self.gui_kq:
+                    if data == b'\x05':
+                        data = 0
+                        self.gui_kq = False
+                        print('100000000000000000000000000000000000000000')
+
+                if self.gui_kq_cam8:
+                    if data == b'\x07':
+                        data = 0
+                        self.gui_kq_cam8 = False
+                        print('111111111111111111111111111111111111111111')
+
+                if data == b'\x06':  # bat dau check muc
+                    print(f'data={data}')
+                    data = 0
+                    # self.executor.submit(self.capture_and_process_cam8, self.cap8, self.toado_c8_sim, self.model_c8_sim)
+                    # self.executor.submit(self.guikqok_cam8)
+                    self.ser.write(b'\x35')
+            except:
+                print(traceback.format_exc())
+
+
+app_ui = Main_Application()
+if __name__ == '__main__':
+    app_ui.bat_dau()
+    thread_nhan = threading.Thread(target=app_ui.read_serial)
+    thread_nhan.start()
+    app_ui.protocol("WM_DELETE_WINDOW", app_ui.on_closing)
+    app_ui.widget_result_check.listNGbox.bind('<<ListboxSelect>>', app_ui.show_image_click_list)
+    app_ui.mainloop()

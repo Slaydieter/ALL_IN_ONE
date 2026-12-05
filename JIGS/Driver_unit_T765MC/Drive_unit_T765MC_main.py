@@ -330,6 +330,69 @@ class Main_Application(tk.Tk):
         self.Init_load_all_models()
         self.warmup_all_models()
         self.Init_load_toado()
+
+        # Vùng dò ORB theo ảnh gốc của từng camera, dạng (x, y, width, height).
+        # Thêm các vùng vào danh sách tương ứng và đặt ảnh chuẩn tại orb/camNvt1.jpg.
+        self.ORB_ROI_LARGE_CAM0_VT1 = [
+            {"name": "Vùng 1", "xywh": (804, 101, 721, 515)},
+            {"name": "Vùng 2", "xywh": (965, 598, 337, 472)},
+            {"name": "Vùng 3", "xywh": (565, 332, 290, 406)},
+            {"name": "Vùng 4", "xywh": (654, 800, 180, 252)}
+        ]
+        self.ORB_ROI_LARGE_CAM1_VT1 = [
+            {"name": "Vùng 1", "xywh": (1276, 330, 323, 323)},
+            {"name": "Vùng 2", "xywh": (1740, 345, 180, 180)},
+            {"name": "Vùng 3", "xywh": (1433, 0, 469, 469)}
+        ]
+        self.ORB_ROI_LARGE_CAM2_VT1 = [
+            {"name": "Vùng 1", "xywh": (484, 124, 529, 378)},
+            {"name": "Vùng 2", "xywh": (1032, 177, 180, 180)},
+            {"name": "Vùng 3", "xywh": (452, 55, 180, 252)},
+            {"name": "Vùng 4", "xywh": (1525, 180, 180, 180)}
+        ]
+        self.ORB_ROI_LARGE_CAM3_VT1 = [
+            {"name": "Vùng 1", "xywh": (470, 633, 484, 346)},
+            {"name": "Vùng 2", "xywh": (60, 12, 708, 506)},
+            {"name": "Vùng 3", "xywh": (986, 559, 431, 308)},
+            {"name": "Vùng 4", "xywh": (98, 605, 337, 337)},
+            {"name": "Vùng 5", "xywh": (731, 353, 182, 255)},
+            {"name": "Vùng 6", "xywh": (1327, 225, 252, 180)},
+            {"name": "Vùng 7", "xywh": (1049, 425, 406, 290)},
+            {"name": "Vùng 8", "xywh": (950, 366, 180, 180)},
+            {"name": "Vùng 9", "xywh": (867, 864, 252, 180)},
+            {"name": "Vùng 10", "xywh": (1569, 850, 252, 180)},
+            {"name": "Vùng 11", "xywh": (1644, 638, 180, 252)},
+            {"name": "Vùng 12", "xywh": (1327, 225, 252, 180)},
+            {"name": "Vùng 13", "xywh": (854, 120, 406, 290)},
+            {"name": "Vùng 14", "xywh": (1569, 850, 252, 180)}
+        ]
+        self.ORB_ROI_LARGE_CAM4_VT1 = [
+            {"name": "Vùng 1", "xywh": (732, 403, 644, 644)},
+            {"name": "Vùng 2", "xywh": (180, 351, 739, 528)},
+            {"name": "Vùng 3", "xywh": (917, 209, 253, 253)}
+        ]
+        self.ORB_ROI_LARGE_CAM5_VT1 = [
+            {"name": "Vùng 1", "xywh": (529, 472, 322, 322)}
+        ]
+        self.ORB_ROI_LARGE_CAM6_VT1 = [
+            {"name": "Vùng 1", "xywh": (377, 566, 662, 473)},
+            {"name": "Vùng 2", "xywh": (794, 216, 333, 238)},
+            {"name": "Vùng 3", "xywh": (240, 218, 657, 469)},
+            {"name": "Vùng 4", "xywh": (1332, 725, 252, 180)},
+            {"name": "Vùng 5", "xywh": (1195, 167, 290, 406)},
+            {"name": "Vùng 6", "xywh": (1491, 260, 180, 252)},
+            {"name": "Vùng 7", "xywh": (996, 616, 180, 252)},
+            {"name": "Vùng 8", "xywh": (1630, 483, 290, 406)},
+            {"name": "Vùng 9", "xywh": (981, 0, 252, 180)}
+        ]
+        self.ORB_ROI_LARGE_CAM7_VT1 = [
+            {"name": "Vùng 1", "xywh": (221, 799, 252, 180)},
+            {"name": "Vùng 2", "xywh": (542, 180, 290, 290)},
+            {"name": "Vùng 3", "xywh": (267, 401, 180, 180)}
+        ]
+
+        self.Init_orb()
+        self.Init_load_orb()
         self.lable_ng = None
         self.qty_ok = 0
         self.qty_ng = 0
@@ -382,7 +445,7 @@ class Main_Application(tk.Tk):
             self.qty_all, self.qty_ok, self.qty_ng = 0, 0, 0
             self.last_reset_date = datetime.now().date()
 
-    def warmup_yolo_openvino(self, model, imgsz=160, batch=1, n_runs=2):
+    def warmup_yolo_openvino(self, model, imgsz=224, batch=1, n_runs=2):
         """
         Warm-up ĐÚNG cho YOLO OpenVINO
         """
@@ -421,7 +484,7 @@ class Main_Application(tk.Tk):
             print(f"⚙️ Warm-up model {i + 1}/{len(all_models)}")
             self.warmup_yolo_openvino(
                 model,
-                imgsz=160,
+                imgsz=224,
                 batch=1,  # giống inference thật
                 n_runs=2
             )
@@ -483,6 +546,77 @@ class Main_Application(tk.Tk):
         except:
             print(traceback.format_exc())
 
+    def Init_orb(self):
+        self.orb = cv2.ORB_create(nfeatures=500, fastThreshold=10, edgeThreshold=15)
+        self.bf = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)
+
+    def Init_load_orb(self):
+        self.orb_references = {}
+        reference_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "orb")
+        for cam in range(8):
+            if not getattr(self, f"ORB_ROI_LARGE_CAM{cam}_VT1"):
+                continue
+            path = os.path.join(reference_dir, f"cam{cam}.jpg")
+            reference = cv2.imread(path, cv2.IMREAD_GRAYSCALE) if os.path.isfile(path) else None
+            if reference is None:
+                print(f"[ORB] CAM{cam}: không đọc được ảnh chuẩn {path}; dùng tọa độ gốc")
+                continue
+            self.orb_references[cam] = reference
+
+    def compute_orb_dxdy(self, cam, frame):
+        gray_ref = self.orb_references.get(cam)
+        if gray_ref is None:
+            return []
+        gray_new = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        if gray_new.shape != gray_ref.shape:
+            print(f"[ORB] CAM{cam}: kích thước ảnh khác ảnh chuẩn; dùng tọa độ gốc")
+            return []
+
+        height, width = gray_ref.shape
+        zones = []
+        for zone in getattr(self, f"ORB_ROI_LARGE_CAM{cam}_VT1"):
+            x, y, w, h = zone["xywh"]
+            name = zone.get("name", zone["xywh"])
+            if not (0 <= x < x + w <= width and 0 <= y < y + h <= height):
+                print(f"[ORB] CAM{cam} {name}: vùng dò nằm ngoài ảnh; bỏ qua vùng")
+                continue
+            ref_zone = gray_ref[y:y + h, x:x + w]
+            new_zone = gray_new[y:y + h, x:x + w]
+            kp1, des1 = self.orb.detectAndCompute(ref_zone, None)
+            kp2, des2 = self.orb.detectAndCompute(new_zone, None)
+            if des1 is None or des2 is None:
+                print(f"[ORB] CAM{cam} {name}: thiếu đặc trưng ORB; bỏ qua vùng")
+                continue
+            matches = self.bf.match(des1, des2)
+            if len(matches) < 20:
+                print(f"[ORB] CAM{cam} {name}: chỉ ghép được {len(matches)} điểm; bỏ qua vùng")
+                continue
+            dxs, dys = [], []
+            for match in matches:
+                x1, y1 = kp1[match.queryIdx].pt
+                x2, y2 = kp2[match.trainIdx].pt
+                dxs.append(x2 - x1)
+                dys.append(y2 - y1)
+            zones.append({**zone, "dxdy": (float(np.median(dxs)), float(np.median(dys)))})
+        return zones
+
+    @staticmethod
+    def align_inspection_point(point, zones, frame_shape):
+        size = point["SIZE"]
+        cx = point["X"] + size / 2
+        cy = point["Y"] + size / 2
+        dx, dy = 0.0, 0.0
+        for zone in zones:
+            zx, zy, zw, zh = zone["xywh"]
+            if zx <= cx <= zx + zw and zy <= cy <= zy + zh:
+                dx, dy = zone["dxdy"]
+                break
+
+        height, width = frame_shape[:2]
+        new_x = max(0, min(int(point["X"] + dx), width - size))
+        new_y = max(0, min(int(point["Y"] + dy), height - size))
+        return {**point, "X": new_x, "Y": new_y}
+
     def Init_load_all_models(self):
         try:
             with ThreadPoolExecutor(max_workers=30) as executor:
@@ -510,7 +644,7 @@ class Main_Application(tk.Tk):
                 self.model_c4_d1_sim = executor.submit(self.load_model, r"model/cam4_2_openvino_model").result()
                 self.model_c4_d2_sim = executor.submit(self.load_model, r"model/cam4_3_openvino_model").result()
 
-                self.model_c5_d0_sim = executor.submit(self.load_model, r"model/cam5_openvino_model").result()
+                self.model_c5_d0_sim = executor.submit(self.load_model, r"model/cam5_0_openvino_model").result()
 
                 self.model_c6_d0_sim = executor.submit(self.load_model, r"model/cam6_1_openvino_model").result()
                 self.model_c6_d1_sim = executor.submit(self.load_model, r"model/cam6_2_openvino_model").result()
@@ -519,7 +653,7 @@ class Main_Application(tk.Tk):
                 self.model_c6_d4_sim = executor.submit(self.load_model, r"model/cam6_5_openvino_model").result()
                 self.model_c6_d5_sim = executor.submit(self.load_model, r"model/cam6_6_openvino_model").result()
 
-                self.model_c7_d0_sim = executor.submit(self.load_model, r"model/cam7_openvino_model").result()
+                self.model_c7_d0_sim = executor.submit(self.load_model, r"model/cam7_0_openvino_model").result()
 
                 self.model_c8_sim = executor.submit(self.load_model, r"model/cam8_1406_openvino_model").result()
         except:
@@ -561,16 +695,11 @@ class Main_Application(tk.Tk):
 
     def init_all_cameras(self):
         with ThreadPoolExecutor(max_workers=8) as executor:  # Đảm bảo số worker đúng
-            self.cap0, self.cap1, self.cap2, self.cap3, self.cap4, self.cap5, self.cap6, self.cap7, self.cap8 = executor.map(self.Init_camera,
-                                                                                                       [self.cam0,
-                                                                                                        self.cam1,
-                                                                                                        self.cam2,
-                                                                                                        self.cam3,
-                                                                                                        self.cam4,
-                                                                                                        self.cam5,
-                                                                                                        self.cam6,
-                                                                                                        self.cam7,
-                                                                                                        self.cam8])
+            self.cap0, self.cap1, self.cap2, self.cap3, self.cap4, \
+            self.cap5, self.cap6, self.cap7, self.cap8 = executor.map(
+                self.Init_camera,
+                [self.cam0, self.cam1, self.cam2, self.cam3, self.cam4,
+                 self.cam5, self.cam6, self.cam7, self.cam8])
 
     def thuchien(self, event=None):
             try:
@@ -667,7 +796,7 @@ class Main_Application(tk.Tk):
                 ret, frame = cap.read()
                 for point in toado:
                     crop_image = frame[point["Y"]:point["Y"] + point["SIZE"], point["X"]:point["X"] + point["SIZE"]]
-                    results = model.predict(crop_image, imgsz=160)
+                    results = model.predict(crop_image, imgsz=224)
                     result = results[0].probs.data.cpu().numpy()
                     _class = np.argmax(result, axis=0)
                     _prob = round(result[_class], 4)
@@ -839,10 +968,13 @@ class Main_Application(tk.Tk):
         print(f'lan xu ly= {self.lanxl}')
         try:
             print(f'Processing image from camera {cam}.')
-            processed_frame = frame.copy()  # Avoid modifying original frame
-            for point in toado:
+            zones = self.compute_orb_dxdy(cam, frame)
+            processed_frame = frame.copy()
+            for configured_point in toado:
+                point = self.align_inspection_point(configured_point, zones, frame.shape)
                 print(f'point :{point}')
-                crop_image = processed_frame[point["Y"]:point["Y"] + point["SIZE"], point["X"]:point["X"] + point["SIZE"]].copy()
+                x, y, size = point["X"], point["Y"], point["SIZE"]
+                crop_image = frame[y:y + size, x:x + size].copy()
                 if cam == 0:
                     if point["POINT"] in [1, 2, 3, 4, 5]:
                         self.moden = models[0]
@@ -932,7 +1064,7 @@ class Main_Application(tk.Tk):
                     if point["POINT"] in [1, 2, 3]:
                         self.moden = models[0]
 
-                results = self.moden.predict(crop_image, imgsz=160)
+                results = self.moden.predict(crop_image, imgsz=224)
                 result = results[0].probs.data.cpu().numpy()
                 _class = np.argmax(result, axis=0)
                 _prob = round(result[_class], 4)

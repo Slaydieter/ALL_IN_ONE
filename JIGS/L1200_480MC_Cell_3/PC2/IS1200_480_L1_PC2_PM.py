@@ -3042,8 +3042,10 @@ class Main_Application(tk.Tk):
             })
 
             # ---- TÂM ROI REF ----
-            cx = point["X"] + point["SIZE"] / 2
-            cy = point["Y"] + point["SIZE"] / 2
+            roi_width = point["SIZE"]
+            roi_height = point.get("HEIGHT", roi_width)
+            cx = point["X"] + roi_width / 2
+            cy = point["Y"] + roi_height / 2
 
             dx, dy = 0.0, 0.0
 
@@ -3058,21 +3060,19 @@ class Main_Application(tk.Tk):
             new_x = int(point["X"] + dx)
             new_y = int(point["Y"] + dy)
 
-            h, w = frame.shape[:2]
-            new_x = max(0, min(new_x, w - point["SIZE"]))
-            new_y = max(0, min(new_y, h - point["SIZE"]))
+            frame_height, frame_width = frame.shape[:2]
+            roi_width = min(roi_width, frame_width)
+            roi_height = min(roi_height, frame_height)
+            if roi_width <= 0 or roi_height <= 0:
+                raise ValueError("ROI SIZE và HEIGHT phải lớn hơn 0")
 
-            newbox = (new_x, new_y, point["SIZE"])
+            new_x = max(0, min(new_x, frame_width - roi_width))
+            new_y = max(0, min(new_y, frame_height - roi_height))
+            newbox = (new_x, new_y, roi_width, roi_height)
 
-            crop_image = frame[
-                         new_y:new_y + point["SIZE"],
-                         new_x:new_x + point["SIZE"]
-                         ].copy()
-
+            crop_image = frame[new_y:new_y + roi_height, new_x:new_x + roi_width].copy()
             crop_image_224 = cv2.resize(crop_image, (224, 224))
 
-            if crop_image.size == 0:
-                return None
             self.executor_save.submit(self.save_crop_all, cam, crop_image_224, vitri, point['POINT'])
             current_model, model_type = self.select_model(cam, vitri, point, models)
             if current_model is None:
@@ -3083,7 +3083,10 @@ class Main_Application(tk.Tk):
             # ============ YOLO ==================
             # ====================================
             if model_type == "yolo":
-                results = current_model.predict(crop_image, imgsz=224)
+                # Resize rectangular ROIs before YOLO's classification preprocessing
+                # so it receives the full ROI without a center crop.
+                model_input = crop_image_224 if roi_width != roi_height else crop_image
+                results = current_model.predict(model_input, imgsz=224)
                 probs = results[0].probs.data.cpu().numpy()
                 _class = int(np.argmax(probs))
                 _prob = round(float(probs[_class]), 4)
@@ -3341,7 +3344,9 @@ class Main_Application(tk.Tk):
         if not self._is480_current_thread_cycle():
             return False
         """Vẽ kết quả lên frame. Trả về True nếu điểm này là NG, False nếu OK."""
-        x_new, y_new, size_new = newbox
+        x_new, y_new, roi_width, roi_height = newbox
+        top_left = (x_new, y_new)
+        bottom_right = (x_new + roi_width, y_new + roi_height)
         if model_type == 'yolo':
             is_ok = ('OK' in _name and _prop > point['THRESHOLD'])
         else:
@@ -3367,13 +3372,13 @@ class Main_Application(tk.Tk):
                     else:
                         color = (0, 255, 0)
 
-                cv2.rectangle(frame, (x_new, y_new), (x_new + size_new, y_new + size_new), color, 5)
+                cv2.rectangle(frame, top_left, bottom_right, color, 5)
                 cv2.putText(frame, f"D_{point['POINT']}", (x_new, y_new - 10), cv2.FONT_HERSHEY_COMPLEX, 1, color, 2)
                 return False  # ✅ OK → không phải NG
 
             else:
                 color = (0, 255, 0)
-                cv2.rectangle(frame, (x_new, y_new), (x_new + size_new, y_new + size_new), color, 5)
+                cv2.rectangle(frame, top_left, bottom_right, color, 5)
                 cv2.putText(frame, f"D_{point['POINT']}", (x_new, y_new - 10), cv2.FONT_HERSHEY_COMPLEX, 1, color, 2)
                 return False  # ✅ OK → không phải NG
         else:
@@ -3390,7 +3395,7 @@ class Main_Application(tk.Tk):
             label = f'D{point["POINT"]}_CAM{cam}'
             self.lable_ng.append(label)
             self.ui_queue.put({"type": "ng_point", "text": f"D{point['POINT']}_CAM {cam}"})
-            cv2.rectangle(frame, (x_new, y_new), (x_new + size_new, y_new + size_new), color, 5)
+            cv2.rectangle(frame, top_left, bottom_right, color, 5)
             cv2.putText(frame, f"D_{point['POINT']}", (x_new, y_new - 10), cv2.FONT_HERSHEY_COMPLEX, 1, color, 2)
             return True  # ✅ NG
 

@@ -601,6 +601,19 @@ class Main_Application(tk.Tk):
         return zones
 
     @staticmethod
+    def draw_orb_zones(image, zones, cam):
+        for zone in zones:
+            x, y, w, h = zone["xywh"]
+            dx, dy = zone["dxdy"]
+            color = (0, 255, 255) if abs(dx) < 1 and abs(dy) < 1 else (255, 255, 0)
+            cv2.rectangle(image, (x, y), (x + w, y + h), color, 2)
+            cv2.putText(
+                image, f"CAM{cam} dx={dx:.1f}, dy={dy:.1f}",
+                (x, max(15, y - 8)), cv2.FONT_HERSHEY_SIMPLEX,
+                0.5, color, 1, cv2.LINE_AA,
+            )
+
+    @staticmethod
     def align_inspection_point(point, zones, frame_shape):
         size = point["SIZE"]
         cx = point["X"] + size / 2
@@ -970,6 +983,7 @@ class Main_Application(tk.Tk):
             print(f'Processing image from camera {cam}.')
             zones = self.compute_orb_dxdy(cam, frame)
             processed_frame = frame.copy()
+            self.draw_orb_zones(processed_frame, zones, cam)
             for configured_point in toado:
                 point = self.align_inspection_point(configured_point, zones, frame.shape)
                 print(f'point :{point}')

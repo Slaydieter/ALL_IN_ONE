@@ -50,7 +50,7 @@ MARKET_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ma
 
 # CAM18_VT2: nhóm POINT đang dùng model_CAM18VT2_8 riêng trong code hiện tại.
 # Đây là nhóm được bật riêng cho thị trường 1200_Có_Fax.
-FAX_ONLY_CAM18_VT2_POINTS = {50}
+FAX_ONLY_CAM18_VT2_POINTS = {34, 35}
 
 # ================== THIET LAP MARKET - DE TU SUA ==================
 # (cam, vt) -> tap POINT CAN BO QUA theo thi truong.
@@ -796,7 +796,7 @@ class Main_Application(tk.Tk):
     def _market_reference_path_cam18(self, market=None):
         market = self.market_mode if market is None else self._normalize_market(market)
         if market == MARKET_1200_FAX:
-            preferred = os.path.join("anhgoc", "cam18_fax.jpg")
+            preferred = os.path.join("anhgoc", "cam18vt2_nofax.jpg")
         else:
             preferred = os.path.join("anhgoc", "cam18vt2_nofax.jpg")
         legacy = os.path.join("anhgoc", "cam18vt2.jpg")
@@ -2049,6 +2049,7 @@ class Main_Application(tk.Tk):
             ("model_CAM18_6", self.model_CAM18_6),
             ("model_CAM18VT1_7", self.model_CAM18VT1_7),
             ("model_CAM18VT2_8", self.model_CAM18VT2_8),
+            ("model_CAM18VT2_9", self.model_CAM18VT2_9),
             ("model_CAM26VT1_0", self.model_CAM26VT1_0),
             ("model_CAM19_0", self.model_CAM19_0),
 
@@ -2190,6 +2191,7 @@ class Main_Application(tk.Tk):
             'model_CAM18_6': r'model/cam18_6_openvino_model',
             'model_CAM18VT1_7': r'model/cam18vt1_7_openvino_model',
             'model_CAM18VT2_8': r'model/cam18vt2_8_openvino_model',
+            'model_CAM18VT2_9': r'model/cam18vt2_9_openvino_model',
 
             'model_CAM19_0': r'model/cam19_0_openvino_model',
 
@@ -2476,7 +2478,7 @@ class Main_Application(tk.Tk):
             modelCAM15_VT2 = (self.model_CAM15_3, self.model_CAM15VT2_4)
             modelCAM17_VT2 = (self.model_CAM17_4, self.model_CAM17_5, self.model_CAM17_6)
             modelCAM18_VT2 = (self.model_CAM18_2, self.model_CAM18_3, self.model_CAM18_4, self.model_CAM18_5,
-                              self.model_CAM18_6, self.model_CAM18VT2_8)
+                              self.model_CAM18_6, self.model_CAM18VT2_8, self.model_CAM18VT2_9)
             modelCAM19_VT2 = (self.model_CAM19_0,)
 
             futures = []
@@ -2977,6 +2979,10 @@ class Main_Application(tk.Tk):
 
                         if point["POINT"] in [30, 31, 32, 33]:
                             current_model = models[5]
+                            model_type = 'yolo'
+
+                        if point["POINT"] in [34, 35]:
+                            current_model = models[6]
                             model_type = 'yolo'
 
                     if cam == 19:

@@ -73,6 +73,11 @@ MARKET_CAMERA_PROFILES = {
             "coordinates": "point_config/cam17vt2_1199.txt",
             "orb_roi_attr": "ORB_ROI_cam17vt2_1199",  # khai bao o __init__ gan ORB_ROI_cam17vt2
         },
+        (26, 1): {
+            "reference": "anhgoc/cam26vt1_1199.jpg",
+            "coordinates": "point_config/cam26vt1_1199.txt",
+            "orb_roi_attr": "ORB_ROI_cam26vt1_1199",  # khai bao o __init__ gan ORB_ROI_cam17vt2
+        },
     },
 }
 # ================================================================
@@ -1160,7 +1165,7 @@ class Main_Application(tk.Tk):
         ]
 
         self.ORB_ROI_cam26vt1 = [
-            {"name": "Frame_2", "xywh": (471, 195, 829, 585)}
+            {"name": "Frame_2", "xywh": (50, 433, 252, 180)}
         ]
 
         # ================== ORB ROI RIENG - THI TRUONG 1199 ==================
@@ -1175,6 +1180,10 @@ class Main_Application(tk.Tk):
             {"name": "Frame_1", "xywh": (1127, 273, 589, 360)},
             {"name": "Frame_1", "xywh": (1125, 668, 589, 394)},
             {"name": "Frame_1", "xywh": (442, 787, 10, 290)},
+        ]
+
+        self.ORB_ROI_cam26vt1_1199 = [
+            {"name": "Frame_2", "xywh": (471, 195, 829, 585)}
         ]
         # ================================================================
 

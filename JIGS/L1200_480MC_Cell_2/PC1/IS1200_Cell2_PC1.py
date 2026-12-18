@@ -1236,8 +1236,9 @@ class Main_Application(tk.Tk):
         self.Init_load_orb()
 
         self.ORB_ROI_cam0vt1 = [
-            {"name": "Frame_1", "xywh": (384, 316, 1070, 644)},
-            {"name": "Frame_1", "xywh": (454, 91, 272, 224)}
+            {"name": "Frame_1", "xywh": (539, 316, 914, 619)},
+            {"name": "Frame_1", "xywh": (454, 91, 272, 224)},
+            {"name": "Frame_1", "xywh": (285, 772, 311, 254)}
         ]
         self.ORB_ROI_cam0vt2 = [
             {"name": "Frame_1", "xywh": (211, 84, 1142, 760)},
@@ -1284,10 +1285,7 @@ class Main_Application(tk.Tk):
             {"name": "Frame_2", "xywh": (326, 116, 587, 781)},
         ]
         self.ORB_ROI_cam7vt1 = [
-            # {"name": "Frame_1", "xywh": (1001, 291, 290, 224)},
-            # {"name": "Frame_1", "xywh": (937, 537, 245, 183)},
-            # {"name": "Frame_1", "xywh": (1540, 547, 309, 267)},
-            {"name": "Frame_1", "xywh": (974, 252, 832, 391)},
+            {"name": "Frame_1", "xywh": (902, 360, 971, 456)}
         ]
 
         self.ORB_ROI_cam24vt1 = [

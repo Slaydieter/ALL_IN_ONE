@@ -796,9 +796,9 @@ class Main_Application(tk.Tk):
     def _market_reference_path_cam18(self, market=None):
         market = self.market_mode if market is None else self._normalize_market(market)
         if market == MARKET_1200_FAX:
-            preferred = os.path.join("anhgoc", "cam18vt2_nofax.jpg")
+            preferred = os.path.join("anhgoc", "cam18vt2_fax.jpg")
         else:
-            preferred = os.path.join("anhgoc", "cam18vt2_nofax.jpg")
+            preferred = os.path.join("anhgoc", "cam18vt2_fax.jpg")
         legacy = os.path.join("anhgoc", "cam18vt2.jpg")
         if os.path.exists(preferred):
             return preferred
@@ -2093,6 +2093,7 @@ class Main_Application(tk.Tk):
     def Init_load_all_models_patchcore(self):
         model_paths = {
             "model_CAM17vt1_D19_patchcore": r'save_mode_pathcore/cam17_vt1_d19.pth',
+            "model_CAM12vt1_D9_patchcore": r'save_mode_pathcore/cam12_vt1_d9.pth',
         }
         with ThreadPoolExecutor(max_workers=10) as executor:
             futures = {key: executor.submit(self.load_model_patchcore, path) for key, path in model_paths.items()}
@@ -2302,7 +2303,8 @@ class Main_Application(tk.Tk):
             if len(self.list_ng) > 0:
                 self.list_ng.clear()
 
-            modelCAM12_VT1 = (self.model_CAM12_0, self.model_CAM12_1, self.model_CAM12VT1_2)
+            modelCAM12_VT1 = (self.model_CAM12_0, self.model_CAM12_1, self.model_CAM12VT1_2,
+                              self.model_CAM12vt1_D9_patchcore)
             modelCAM13_VT1 = (self.model_CAM13_0, self.model_CAM13_1, self.model_CAM13_2)
             modelCAM14_VT1 = (self.model_CAM14_0, self.model_CAM14_1)
             modelCAM15_VT1 = (self.model_CAM15_0, self.model_CAM15_1, self.model_CAM15_2)
@@ -2821,6 +2823,11 @@ class Main_Application(tk.Tk):
                         if point["POINT"] in [2, 5, 6, 13, 14]:
                             current_model = models[2]
                             model_type = 'yolo'
+
+                        if point["POINT"] in [9]:
+                            current_model = models[3]
+                            model_type = 'patchcore'
+                            
                     if cam == 13:
                         # print('cam13')
                         if point["POINT"] in [0, 4, 6, 7]:

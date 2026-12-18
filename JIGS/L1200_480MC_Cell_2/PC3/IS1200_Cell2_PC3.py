@@ -1953,6 +1953,9 @@ class Main_Application(tk.Tk):
             ("model_CAM23_2", self.model_CAM23_2),
             ("model_CAM23_3", self.model_CAM23_3),
 
+            ("model_CAM25vt2_0", self.model_CAM25vt2_0),
+            ("model_CAM25vt2_1", self.model_CAM25vt2_1),
+
             ("model_CAM8_2_PM", self.model_CAM8_2_PM),
             ("model_CAM9_0_PM", self.model_CAM9_0_PM),
             ("model_CAM10_0_PM", self.model_CAM10_0_PM),
@@ -2067,7 +2070,7 @@ class Main_Application(tk.Tk):
 
             'model_CAM21_0': r'model/cam21_0_openvino_models',
             'model_CAM21_1': r'model/cam21_1_openvino_models',
-            'model_CAM21_2': r'model/cam21_2_openvino_models',
+            'model_CAM21_2': r'model/cam21_2_1216_openvino_models',
             'model_CAM21_3': r'model/cam21_3_openvino_models',
             'model_CAM21_4': r'model/cam21_4_openvino_models',
             'model_CAM21_5': r'model/cam21_5_openvino_models',
@@ -2082,6 +2085,9 @@ class Main_Application(tk.Tk):
             'model_CAM23_1': r'model/cam23_1_openvino_models',
             'model_CAM23_2': r'model/cam23_2_openvino_models',
             'model_CAM23_3': r'model/cam23_3_openvino_models',
+
+            'model_CAM25vt2_0': r'model/cam25vt2_0_openvino_models',
+            'model_CAM25vt2_1': r'model/cam25vt2_1_openvino_models',
 
             "model_CAM8_2_PM": "model_PM/openvino/cam8_2_openvino_models",
             "model_CAM9_0_PM": "model_pm/openvino/cam9_0_openvino_models",
@@ -2304,7 +2310,7 @@ class Main_Application(tk.Tk):
                 self.model_CAM21_2, self.model_CAM21_3, self.model_CAM21_4, self.model_CAM21_5, self.model_CAM21_6)
             modelCAM22_VT2 = (self.model_CAM22_1, self.model_CAM22_2, self.model_CAM22_3)
             modelCAM23_VT2 = (self.model_CAM23_3,)
-            modelCAM25_VT2 = (self.model_CAM23_3,)
+            modelCAM25_VT2 = (self.model_CAM25vt2_0, self.model_CAM25vt2_1)
 
             futures = []
 
@@ -2350,7 +2356,7 @@ class Main_Application(tk.Tk):
 
             futures.append(self.executor_camera.submit(
                 self.capture_and_process, 25, self.cap25, 2, self.toado_CAM25_VT2, self.anh_goc_cam25_vt2,
-                self.ORB_ROI_cam25vt2, *modelCAM23_VT2
+                self.ORB_ROI_cam25vt2, *modelCAM25_VT2
             ))
 
             done = 0
@@ -2767,7 +2773,7 @@ class Main_Application(tk.Tk):
                             current_model = models[3]
                             model_type = 'yolo'
 
-                        if point["POINT"] in [0, 1, 10, 17, 15]:
+                        if point["POINT"] in [0, 1, 10, 17]:
                             current_model = models[4]
                             model_type = 'yolo'
 
@@ -2789,6 +2795,17 @@ class Main_Application(tk.Tk):
                         # print('cam23_vt2')
                         current_model = models[0]
                         model_type = 'yolo'
+
+                    if cam == 25:
+                        # print('cam22_vt2')
+                        if point["POINT"] in [0, 1, 4]:
+                            current_model = models[0]
+                            model_type = 'yolo'
+
+                        if point["POINT"] in [5, 6]:
+                            current_model = models[1]
+                            model_type = 'yolo'
+
                 except:
                     print(traceback.format_exc())
 

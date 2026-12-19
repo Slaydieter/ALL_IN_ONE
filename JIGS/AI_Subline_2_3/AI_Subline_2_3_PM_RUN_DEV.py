@@ -28,10 +28,14 @@
 # ============================================================================
 
 import os
+import gc
+import tempfile
+from pathlib import Path
 import queue
 import re
 import shutil
 import sys
+import subprocess
 import threading
 import time
 import tkinter as tk
@@ -76,6 +80,72 @@ DEV_MODE = True
 # True: khoi dong PM MODE; False: khoi dong thang RUN MODE.
 START_WITH_PM_MODE = False
 
+
+# (thư mục, tuổi tối đa tính theo ngày). None = không tự xóa.
+IMAGE_STORAGE = {
+    "picture": (r"E:\save_all_file", None),
+    "picture_ng": (r"E:\save_file_ng", None),
+    "crop_ng": (r"E:\save_crop_ng", 30),
+    "crop_all": (r"E:\save_crop_all", None),
+}
+
+
+def is_link(path):
+    # Windows junctions are reparse points, including on Python < 3.12.
+    return path.is_symlink() or bool(getattr(path.lstat(), "st_file_attributes", 0) & 0x400)
+
+
+def xoa_file(path, day, today=None):
+    """Chỉ dọn thư mục ngày trực tiếp bên trong kho ảnh."""
+    root = Path(path)
+    if type(day) is not int or day < 0 or not root.is_absolute() or root == root.parent:
+        raise ValueError("Kiểm tra lại đường dẫn và số ngày lưu ảnh")
+    today = today or datetime.now().date()
+    if not root.is_dir() or is_link(root):
+        return
+    for folder in root.iterdir():
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", folder.name):
+            continue
+        try:
+            date = datetime.strptime(folder.name, "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if (today - date).days <= day:
+            continue
+        try:
+            if folder.is_dir() and not is_link(folder):
+                shutil.rmtree(folder)
+                print(f"[CLEANUP] Đã xóa {folder}")
+        except OSError as exc:
+            print(f"[CLEANUP] {folder}: {exc}")
+
+
+def cleanup_images():
+    for path, days in IMAGE_STORAGE.values():
+        if days is not None:
+            try:
+                xoa_file(path, days)
+            except (OSError, ValueError) as exc:
+                print(f"[CLEANUP] {path}: {exc}")
+
+
+OPENVINO_PATHS = {
+    'model_cam1_st2_vt2_0': r'models/openvino/cam1_st2_vt2_0_openvino_model',
+    'model_cam1_st2_vt2_1': r'models/openvino/cam1_st2_vt2_1_openvino_model',
+
+    'model_cam2_st2_vt1_0': r'models/openvino/cam2_st2_vt1_0_openvino_model',
+
+    'model_cam3_st2_vt1_0': r'models/openvino/cam3_st2_vt1_0_openvino_model',
+
+    'model_cam4_st3_vt1_0': r'models/openvino/cam4_st3_vt1_0_openvino_model',
+
+    'model_cam5_st3_vt1_0': r'models/openvino/cam5_st3_vt1_0_openvino_model',
+    'model_cam5_st3_vt1_1': r'models/openvino/cam5_st3_vt1_1_openvino_model',
+
+    'model_cam6_st3_vt1_0': r'models/openvino/cam6_st3_vt1_0_openvino_model',
+
+    'model_cam7_st3_vt1_0': r'models/openvino/cam7_st3_vt1_0_openvino_model',
+}
 
 def production_shift_id(at=None):
     """ID ca theo ngay BAT DAU: D=07:30-19:30, N=19:30-07:30 hom sau."""
@@ -627,7 +697,7 @@ class InspectionStream:
             for cfg in cams_config:
                 futures.append(self.executor_ai.submit(
                     self.app.capture_and_process, self, cfg["cam"], vitri,
-                    cfg["toado"], cfg["anh_goc"], cfg["orb_roi"], *cfg["models"]
+                    cfg["toado"], cfg["anh_goc"], cfg["orb_roi"], *(self.app.models[key] for key in cfg["model_keys"])
                 ))
             done = 0
             for f in as_completed(futures):
@@ -699,10 +769,6 @@ class InspectionStream:
         self._stop_timer()
         with self.allow_put_lock:
             self.allow_put = False
-        with self.state_lock:
-            self.cycle_running = False
-            self.stage2_running = False
-
         # DEV FORCE OK: mac dinh moi diem la OK, NHUNG cac ROI da duoc click
         # vao dev_forced_ng_points se van tinh la NG. Danh sach nay ton tai qua
         # nhieu chu ky check cho den khi nguoi dung click lai de bo NG.
@@ -733,6 +799,9 @@ class InspectionStream:
 
         # Bao ket qua cuoi cung ra Serial (0x34/0x35 luong A, 0x38/0x39 luong B)
         self.app.notify_final_result(self, is_ng)
+        with self.state_lock:
+            self.cycle_running = False
+            self.stage2_running = False
 
 
 class Main_Application(tk.Tk):
@@ -749,6 +818,7 @@ class Main_Application(tk.Tk):
 
     def __init__(self):
         super().__init__()
+        threading.Thread(target=cleanup_images, name="image-cleanup", daemon=True).start()
         self.title("AI_Subline_2_3")
         self.geometry('1200x900')
         self.grid()
@@ -800,8 +870,9 @@ class Main_Application(tk.Tk):
         ])
 
         self.init_all_cameras()
-        self.Init_load_all_models()
-        self.warmup_all_models()
+        self.trigger_lock = threading.Lock()
+        self.reloading = self.stopping = self.restart_requested = False
+        self.model_snapshot, self.models = self.prepare_models()
         self.Init_load_all_models_patchcore()
         self.Init_load_toado()
         self.Init_orb()
@@ -1197,7 +1268,7 @@ class Main_Application(tk.Tk):
     def warmup_yolo_openvino_fast(self, model, name, index, total):
         try:
             if not isinstance(model, YOLO):
-                return
+                raise TypeError(name)
             t0 = time.time()
             try:
                 ov_model = model.model.model
@@ -1210,7 +1281,7 @@ class Main_Application(tk.Tk):
             percent = int((index + 1) * 100 / total)
             print(f"[WARMUP] {name:12s} | {index + 1}/{total} | {percent}% | {cost}s")
         except Exception as e:
-            print(f"[WARMUP-ERROR] {name}: {e}")
+            raise RuntimeError(f"[WARMUP-ERROR] {name}: {e}") from e
 
     def load_coordinates(self, path):
         with open(path) as f:
@@ -1283,7 +1354,7 @@ class Main_Application(tk.Tk):
             if crop_image.size == 0:
                 return None
 
-            stream.executor_save.submit(self.save_crop_all, cam, crop_image_224, vitri, point['POINT'], stream.cycle_id)
+            stream.executor_save.submit(self.save_image, "crop_all", cam, crop_image_224, vitri, stream.cycle_id, point['POINT'])
             current_model, model_type = self.select_model(
                 cam, vitri, point, models, mode=getattr(stream, "cycle_mode", self.current_mode)
             )
@@ -1543,67 +1614,85 @@ class Main_Application(tk.Tk):
         except Exception:
             print(traceback.format_exc())
 
-    # ---- Init_load_all_models ----
-    def Init_load_all_models(self):
-        model_paths = {
-            'model_cam1_st2_vt2_0': r'models/openvino/cam1_st2_vt2_0_openvino_model',
-            'model_cam1_st2_vt2_1': r'models/openvino/cam1_st2_vt2_1_openvino_model',
+    def prepare_models(self):
+        """Never give OpenVINO a path in the operator's update directory."""
+        snapshot = tempfile.TemporaryDirectory(prefix="subline_", ignore_cleanup_errors=True)
+        try:
+            copies = {}
+            for key, source in OPENVINO_PATHS.items():
+                dest = Path(snapshot.name) / Path(source).name
+                shutil.copytree(source, dest)
+                copies[key] = str(dest)
+            models = {key: self.load_model(path) for key, path in copies.items()}
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                tasks = [pool.submit(self.warmup_yolo_openvino_fast, model, key, i, len(models))
+                         for i, (key, model) in enumerate(models.items())]
+                for task in as_completed(tasks):
+                    task.result()
+            return snapshot, models
+        except Exception:
+            snapshot.cleanup()
+            raise
 
-            'model_cam2_st2_vt1_0': r'models/openvino/cam2_st2_vt1_0_openvino_model',
+    def reload_models(self):
+        if self.reloading or self.stopping:
+            return
+        self.reloading = True
 
-            'model_cam3_st2_vt1_0': r'models/openvino/cam3_st2_vt1_0_openvino_model',
+        def prepare():
+            try:
+                result = self.prepare_models()
+            except Exception as exc:
+                self.ui_queue.put({"type": "reload_error", "error": str(exc)})
+            else:
+                self.ui_queue.put({"type": "models_ready", "bundle": result})
 
-            'model_cam4_st3_vt1_0': r'models/openvino/cam4_st3_vt1_0_openvino_model',
+        threading.Thread(target=prepare, name="reload-openvino", daemon=True).start()
 
-            'model_cam5_st3_vt1_0': r'models/openvino/cam5_st3_vt1_0_openvino_model',
-            'model_cam5_st3_vt1_1': r'models/openvino/cam5_st3_vt1_1_openvino_model',
+    def install_models(self, bundle):
+        # Do not block Tk while the serial thread schedules callbacks.
+        if self.stopping:
+            return
+        if self.trigger_lock.acquire(blocking=False):
+            try:
+                if not any(stream.cycle_running for stream in self.streams.values()):
+                    old = self.model_snapshot, self.models
+                    self.model_snapshot, self.models = bundle
+                    self.reloading = False
+            finally:
+                self.trigger_lock.release()
+        if self.reloading:
+            self.after(200, self.install_models, bundle)
+        else:
+            threading.Thread(target=self.release_models, args=old, daemon=True).start()
+            messagebox.showinfo("Hệ thống", "Đã nạp lại model OpenVINO.", parent=self)
 
-            'model_cam6_st3_vt1_0': r'models/openvino/cam6_st3_vt1_0_openvino_model',
+    @staticmethod
+    def release_models(snapshot, models):
+        # Drop predictor references before removing memory-mapped files on Windows.
+        models.clear()
+        gc.collect()
+        snapshot.cleanup()
 
-            'model_cam7_st3_vt1_0': r'models/openvino/cam7_st3_vt1_0_openvino_model',
-        }
-        with ThreadPoolExecutor(max_workers=30) as executor:
-            futures = {key: executor.submit(self.load_model, path) for key, path in model_paths.items()}
-            for key, future in futures.items():
-                try:
-                    model = future.result()
-                    setattr(self, key, model if isinstance(model, YOLO) else None)
-                    print(f"{key} {'loaded ✅' if isinstance(model, YOLO) else 'load FAILED'}")
-                except Exception as e:
-                    print(f"{key} ERROR: {e}")
-                    setattr(self, key, None)
-        print("Init models OK")
+    def reload_program(self):
+        if self.stopping or self.reloading:
+            return
+        try:
+            compile(Path(__file__).read_bytes(), __file__, "exec")
+        except (OSError, SyntaxError, ValueError) as exc:
+            messagebox.showerror("Không thể nạp chương trình", str(exc), parent=self)
+            return
+        if self.trigger_lock.acquire(blocking=False):
+            try:
+                if not any(stream.cycle_running for stream in self.streams.values()):
+                    self.stopping = self.restart_requested = True
+            finally:
+                self.trigger_lock.release()
+        if self.restart_requested:
+            self.on_closing()
+        else:
+            messagebox.showwarning("Hệ thống", "Hãy đợi cả hai luồng kết thúc chu kỳ.", parent=self)
 
-    # ---- warmup_all_models ----
-    def warmup_all_models(self):
-        print("🔥 WARMUP FAST MODE")
-        starttime = time.time()
-        all_models = [
-            ("model_cam1_st2_vt2_0", self.model_cam1_st2_vt2_0),
-            ("model_cam1_st2_vt2_1", self.model_cam1_st2_vt2_1),
-
-            ("model_cam2_st2_vt1_0", self.model_cam2_st2_vt1_0),
-
-            ("model_cam3_st2_vt1_0", self.model_cam3_st2_vt1_0),
-
-            ("model_cam4_st3_vt1_0", self.model_cam4_st3_vt1_0),
-
-            ("model_cam5_st3_vt1_0", self.model_cam5_st3_vt1_0),
-            ("model_cam5_st3_vt1_1", self.model_cam5_st3_vt1_1),
-
-            ("model_cam6_st3_vt1_0", self.model_cam6_st3_vt1_0),
-
-            ("model_cam7_st3_vt1_0", self.model_cam7_st3_vt1_0),
-        ]
-        all_models = [(n, m) for n, m in all_models if isinstance(m, YOLO)]
-        total = len(all_models)
-        with ThreadPoolExecutor(max_workers=2) as exe:
-            futures = [exe.submit(self.warmup_yolo_openvino_fast, m, n, i, total) for i, (n, m) in
-                       enumerate(all_models)]
-            for f in as_completed(futures):
-                f.result()
-        print("✅ WARMUP DONE")
-        print(f'thoigian={time.time() - starttime:.2f}s')
 
     def build_ng_grid(self, ng_frames_dict):
         """
@@ -1668,31 +1757,31 @@ class Main_Application(tk.Tk):
     def build_streams(self):
         cam1_st2_vt2 = dict(cam=1, toado=self.toado_cam1_st2_vt2, anh_goc=self.anh_goc_cam1_st2_vt2,
                             orb_roi=self.ORB_ROI_cam1_st2_vt2,
-                            models=(self.model_cam1_st2_vt2_0, self.model_cam1_st2_vt2_1))
+                            model_keys=("model_cam1_st2_vt2_0", "model_cam1_st2_vt2_1"))
 
         cam2_st2_vt1 = dict(cam=2, toado=self.toado_cam2_st2_vt1, anh_goc=self.anh_goc_cam2_st2_vt1,
                             orb_roi=self.ORB_ROI_cam2_st2_vt1,
-                            models=(self.model_cam2_st2_vt1_0,))
+                            model_keys=("model_cam2_st2_vt1_0",))
 
         cam3_st2_vt1 = dict(cam=3, toado=self.toado_cam3_st2_vt1, anh_goc=self.anh_goc_cam3_st2_vt1,
                             orb_roi=self.ORB_ROI_cam3_st2_vt1,
-                            models=(self.model_cam3_st2_vt1_0,))
+                            model_keys=("model_cam3_st2_vt1_0",))
 
         cam4_st3_vt1 = dict(cam=4, toado=self.toado_cam4_st3_vt1, anh_goc=self.anh_goc_cam4_st3_vt1,
                             orb_roi=self.ORB_ROI_cam4_st3_vt1,
-                            models=(self.model_cam4_st3_vt1_0,))
+                            model_keys=("model_cam4_st3_vt1_0",))
 
         cam5_st3_vt1 = dict(cam=5, toado=self.toado_cam5_st3_vt1, anh_goc=self.anh_goc_cam5_st3_vt1,
                             orb_roi=self.ORB_ROI_cam5_st3_vt1,
-                            models=(self.model_cam5_st3_vt1_0, self.model_cam5_st3_vt1_1))
+                            model_keys=("model_cam5_st3_vt1_0", "model_cam5_st3_vt1_1"))
 
         cam6_st3_vt1 = dict(cam=6, toado=self.toado_cam6_st3_vt1, anh_goc=self.anh_goc_cam6_st3_vt1,
                             orb_roi=self.ORB_ROI_cam6_st3_vt1,
-                            models=(self.model_cam6_st3_vt1_0,))
+                            model_keys=("model_cam6_st3_vt1_0",))
 
         cam7_st3_vt1 = dict(cam=7, toado=self.toado_cam7_st3_vt1, anh_goc=self.anh_goc_cam7_st3_vt1,
                             orb_roi=self.ORB_ROI_cam7_st3_vt1,
-                            models=(self.model_cam7_st3_vt1_0,))
+                            model_keys=("model_cam7_st3_vt1_0",))
 
         # Luong A: 3 camera vat ly, 2 giai doan (VT1 = CAM1 + CAM7, VT2 = CAM2)
         self.streams['A'] = InspectionStream(
@@ -2010,7 +2099,33 @@ class Main_Application(tk.Tk):
     # GIAO DIEN CHIA DOI MAN HINH -- khong con tab nua, 2 luong hien
     # dong thoi canh nhau: TRAI = Luong B, PHAI = Luong A.
     # ------------------------------------------------------------
+    def build_system_menu(self):
+        bar = tk.Menu(self, tearoff=False)
+        menu = tk.Menu(bar, tearoff=False, postcommand=self.refresh_system_menu)
+        menu.add_command(label="Reload model", command=self.reload_models)
+        menu.add_command(label="Reload chương trình", command=self.confirm_restart)
+        bar.add_cascade(label="Hệ thống", menu=menu, underline=0)
+        self.system_menu = menu
+        self.configure(menu=bar)
+
+    def refresh_system_menu(self):
+        busy = self.reloading or self.stopping
+        running = any(stream.cycle_running for stream in self.streams.values())
+        self.system_menu.entryconfigure(
+            0, state="disabled" if busy else "normal",
+            label="Đang nạp model…" if self.reloading else "Reload model")
+        self.system_menu.entryconfigure(
+            1, state="disabled" if busy or running else "normal")
+
+    def confirm_restart(self):
+        if messagebox.askyesno(
+                "Reload chương trình",
+                "Khởi động lại chương trình và kết nối lại camera, cổng COM?",
+                parent=self, default="no"):
+            self.reload_program()
+
     def build_ui(self):
+        self.build_system_menu()
         self.columnconfigure(0, weight=1, uniform="half")  # cot trai
         self.columnconfigure(1, weight=1, uniform="half")  # cot phai
 
@@ -2170,7 +2285,7 @@ class Main_Application(tk.Tk):
             # else:
             frame = frame1
 
-            stream.executor_save.submit(self.save_picture, cam_so, frame, vitri, stream.cycle_id)
+            stream.executor_save.submit(self.save_image, "picture", cam_so, frame, vitri, stream.cycle_id)
 
             with stream.allow_put_lock:
                 if not stream.allow_put:
@@ -2257,7 +2372,7 @@ class Main_Application(tk.Tk):
                 stream.ng_frames[f"CAM{cam}_VT{vitri}"] = processed_frame.copy()
             stream.ng_cam_keys.add(f"CAM{cam}_VT{vitri}")
             print(f'[{stream.key}] cam {cam} VT{vitri} NG')
-            stream.executor_save.submit(self.save_picture_ng, cam, processed_frame.copy(), vitri, stream.cycle_id)
+            stream.executor_save.submit(self.save_image, "picture_ng", cam, processed_frame.copy(), vitri, stream.cycle_id)
 
         resized = resize_keep_aspect(processed_frame, PANEL_IMG_W, PANEL_IMG_H)
         self.ui_queue.put({
@@ -2290,7 +2405,7 @@ class Main_Application(tk.Tk):
             return False
         else:
             stream.executor_save.submit(
-                self.save_crop_ng, cam, crop_image, vitri, point['POINT'], _name, _prop, stream.cycle_id
+                self.save_image, "crop_ng", cam, crop_image, vitri, stream.cycle_id, point['POINT'], _name, _prop
             )
             color = (0, 0, 255)
             self.ui_queue.put({"stream": stream.key, "type": "button_ng", "cam": cam, "vitri": vitri})
@@ -2304,90 +2419,40 @@ class Main_Application(tk.Tk):
     # ------------------------------------------------------------
     # LUU ANH -- dung stream.cycle_id (timestamp) thay cho self.databacode
     # ------------------------------------------------------------
-    def save_picture(self, cam, frame, vitri, cycle_id):
+    def save_image(self, kind, cam, frame, vitri, cycle_id, point=None, label=None, score=None):
+        if frame is None or frame.size == 0:
+            return
         try:
-            if frame is None or frame.size == 0:
-                return
-            base_path = r"E:\save_all_file"
+            root, _ = IMAGE_STORAGE[kind]
+            crop = kind in ("crop_all", "crop_ng")
+            # Giữ nguyên khung giờ lưu riêng của ảnh crop và ảnh toàn cảnh.
+            day_end, night_start, night_end = (
+                (dt_time(20), dt_time(21), dt_time(6)) if crop else
+                (dt_time(19, 45), dt_time(20), dt_time(6, 30))
+            )
             now = datetime.now()
-            current_time = now.time()
-            if dt_time(7, 0) <= current_time <= dt_time(19, 45):
+            t = now.time()
+            date = now.date()
+            if dt_time(7) <= t <= day_end:
                 shift = "ca_ngay"
-            elif current_time >= dt_time(20, 0) or current_time <= dt_time(6, 30):
+            elif t >= night_start or t <= night_end:
                 shift = "ca_dem"
+                if t <= night_end:
+                    date -= timedelta(days=1)
             else:
                 shift = "ngoai_ca"
-            if shift == "ca_dem" and current_time <= dt_time(6, 30):
-                save_date = (now - timedelta(days=1)).strftime("%Y-%m-%d")
-            else:
-                save_date = now.strftime("%Y-%m-%d")
-            save_path = os.path.join(base_path, save_date, shift, f"cam{cam}", f"vitri{vitri}")
-            os.makedirs(save_path, exist_ok=True)
-            timestamp = now.strftime("%H%M%S_%f")[:-3]
-            filename = f"{cycle_id}_{timestamp}.jpg"
-            cv2.imwrite(os.path.join(save_path, filename), frame)
-        except Exception as e:
-            print(f"Loi luu anh camera {cam}: {e}")
-
-    def save_picture_ng(self, cam, frame, vitri, cycle_id):
-        try:
-            if frame is None or frame.size == 0:
-                return
-            base_path = r'E:\save_file_ng'
-            now = datetime.now()
-            current_time = now.time()
-            if dt_time(7, 0) <= current_time <= dt_time(19, 45):
-                shift = "ca_ngay"
-            elif current_time >= dt_time(20, 0) or current_time <= dt_time(6, 30):
-                shift = "ca_dem"
-            else:
-                shift = "ngoai_ca"
-            if shift == "ca_dem" and current_time <= dt_time(6, 30):
-                save_date = (now - timedelta(days=1)).strftime("%Y-%m-%d")
-            else:
-                save_date = now.strftime("%Y-%m-%d")
-            save_path = os.path.join(base_path, save_date, shift, f"cam{cam}", f"vitri{vitri}")
-            os.makedirs(save_path, exist_ok=True)
-            timestamp = now.strftime("%H%M%S_%f")[:-3]
-            cv2.imwrite(os.path.join(save_path, f"{cycle_id}_{timestamp}.jpg"), frame)
-        except Exception as e:
-            print(f"Loi luu anh NG camera {cam}: {e}")
-
-    def save_crop_ng(self, cam, frame, vitri, point, _name, _prop, cycle_id):
-        try:
-            if frame is None or frame.size == 0:
-                return
-            base_path = r"E:\save_crop_ng"
-            now = datetime.now()
-            current_time = now.time()
-            shift = "ca_ngay" if dt_time(7, 0) <= current_time <= dt_time(20, 0) else (
-                "ca_dem" if current_time >= dt_time(21, 0) or current_time <= dt_time(6, 0) else "ngoai_ca")
-            save_date = (now - timedelta(days=1)).strftime("%Y-%m-%d") if shift == "ca_dem" and current_time <= dt_time(
-                6, 0) else now.strftime("%Y-%m-%d")
-            save_path = os.path.join(base_path, save_date, shift, f"cam{cam}", f"vitri{vitri}", f"D{point}")
-            os.makedirs(save_path, exist_ok=True)
-            timestamp = now.strftime("%H%M%S_%f")[:-3]
-            cv2.imwrite(os.path.join(save_path, f"{cycle_id}_{_name}_{_prop}_{timestamp}.png"), frame)
-        except Exception as e:
-            print(f"Loi save_crop_ng camera {cam}: {e}")
-
-    def save_crop_all(self, cam, frame, vitri, point, cycle_id):
-        try:
-            if frame is None or frame.size == 0:
-                return
-            base_path = r"E:\save_crop_all"
-            now = datetime.now()
-            current_time = now.time()
-            shift = "ca_ngay" if dt_time(7, 0) <= current_time <= dt_time(20, 0) else (
-                "ca_dem" if current_time >= dt_time(21, 0) or current_time <= dt_time(6, 0) else "ngoai_ca")
-            save_date = (now - timedelta(days=1)).strftime("%Y-%m-%d") if shift == "ca_dem" and current_time <= dt_time(
-                6, 0) else now.strftime("%Y-%m-%d")
-            save_path = os.path.join(base_path, save_date, shift, f"cam{cam}", f"vitri{vitri}", f"D{point}")
-            os.makedirs(save_path, exist_ok=True)
-            timestamp = now.strftime("%H%M%S_%f")[:-3]
-            cv2.imwrite(os.path.join(save_path, f"{cycle_id}_{timestamp}.png"), frame)
-        except Exception as e:
-            print(f"Loi save_crop_all camera {cam}: {e}")
+            folder = Path(root) / date.isoformat() / shift / f"cam{cam}" / f"vitri{vitri}"
+            if crop:
+                folder /= f"D{point}"
+            folder.mkdir(parents=True, exist_ok=True)
+            stamp = now.strftime("%H%M%S_%f")[:-3]
+            detail = f"_{label}_{score}" if kind == "crop_ng" else ""
+            ext = "png" if crop else "jpg"
+            target = folder / f"{cycle_id}{detail}_{stamp}.{ext}"
+            if not cv2.imwrite(str(target), frame):
+                raise OSError(f"Không ghi được {target}")
+        except Exception as exc:
+            print(f"Lỗi lưu {kind} camera {cam}: {exc}")
 
     # ------------------------------------------------------------
     # VONG LAP CAP NHAT UI -- 1 hang doi chung, moi message co "stream"
@@ -2397,6 +2462,13 @@ class Main_Application(tk.Tk):
         try:
             while not self.ui_queue.empty():
                 data = self.ui_queue.get_nowait()
+                if data["type"] == "models_ready":
+                    self.install_models(data["bundle"])
+                    continue
+                if data["type"] == "reload_error":
+                    self.reloading = False
+                    messagebox.showerror("Giữ model cũ", data["error"], parent=self)
+                    continue
                 stream = self.streams.get(data.get("stream"))
                 t = data["type"]
 
@@ -2549,39 +2621,46 @@ class Main_Application(tk.Tk):
         if self.ser is None:
             print("Khong co ket noi Serial (COM1) -> read_serial dung lai.")
             return
-        while True:
+        while not self.stopping:
             try:
                 data = self.ser.read(1)
                 if not data:
                     continue
 
-                if data == b'\x02':
-                    with self.serial_lock:
-                        self.ser.write(b'\x30')
-                        print(f'gui 0x30')
-                    self.streams['A'].start_stage1()
+                with self.trigger_lock:
+                    if self.stopping:
+                        return
+                    if data == b'\x02':
+                        with self.serial_lock:
+                            self.ser.write(b'\x30')
+                            print(f'gui 0x30')
+                        self.streams['A'].start_stage1()
 
-                elif data == b'\x04':
-                    with self.serial_lock:
-                        self.ser.write(b'\x32')
-                        print(f'gui 0x32')
-                    self.streams['A'].start_stage2()
+                    elif data == b'\x04':
+                        with self.serial_lock:
+                            self.ser.write(b'\x32')
+                            print(f'gui 0x32')
+                        self.streams['A'].start_stage2()
 
-                elif data == b'\x06':
-                    with self.serial_lock:
-                        self.ser.write(b'\x36')
-                        print(f'gui 0x36')
-                    self.streams['B'].start_stage1()
+                    elif data == b'\x06':
+                        with self.serial_lock:
+                            self.ser.write(b'\x36')
+                            print(f'gui 0x36')
+                        self.streams['B'].start_stage1()
 
             except Exception:
-                print(traceback.format_exc())
+                if not self.stopping:
+                    print(traceback.format_exc())
 
     # ------------------------------------------------------------
     # DONG UNG DUNG
     # ------------------------------------------------------------
     def on_closing(self):
         print("Dang dong ung dung...")
+        self.stopping = True
         self.camera_running = False
+        if self.ser is not None:
+            self.ser.close()
         time.sleep(1)
 
         for i in [1, 2, 3, 4, 5, 6, 7, 8]:
@@ -2596,7 +2675,7 @@ class Main_Application(tk.Tk):
         for stream in self.streams.values():
             stream.executor.shutdown(wait=False)
             stream.executor_ai.shutdown(wait=False)
-            stream.executor_save.shutdown(wait=False)
+            stream.executor_save.shutdown(wait=self.restart_requested)
 
         self.destroy()
 
@@ -2604,11 +2683,14 @@ class Main_Application(tk.Tk):
 # ============================================================================
 # MAIN ENTRY POINT
 # ============================================================================
-app_ui = Main_Application()
 if __name__ == '__main__':
+    app_ui = Main_Application()
     thread_nhan = threading.Thread(target=app_ui.read_serial, daemon=True)
     thread_nhan.start()
 
     app_ui.focus_force()
     app_ui.protocol("WM_DELETE_WINDOW", app_ui.on_closing)
     app_ui.mainloop()
+    if app_ui.restart_requested:
+        app_ui.release_models(app_ui.model_snapshot, app_ui.models)
+        subprocess.Popen([sys.executable, *sys.argv])

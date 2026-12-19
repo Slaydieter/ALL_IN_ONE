@@ -1278,7 +1278,9 @@ class Main_Application(tk.Tk):
             # {"name": "Frame_3", "xywh": (825, 225, 327, 151)},
         ]
         self.ORB_ROI_cam5vt2 = [
-            {"name": "Frame_1", "xywh": (206, 84, 1550, 664)},
+            {"name": "Vùng 1", "xywh": (172, 99, 477, 263)},
+            {"name": "Vùng 2", "xywh": (1416, 67, 488, 256)},
+            {"name": "Vùng 3", "xywh": (421, 248, 1075, 464)}
         ]
         self.ORB_ROI_cam6vt1 = [
             {"name": "Frame_1", "xywh": (1214, 86, 675, 384)},
@@ -1289,9 +1291,10 @@ class Main_Application(tk.Tk):
         ]
 
         self.ORB_ROI_cam24vt1 = [
-            {"name": "Frame_1", "xywh": (25, 248, 723, 408)},
-            {"name": "Frame_2", "xywh": (1070, 382, 315, 267)},
-            {"name": "Frame_3", "xywh": (1524, 420, 306, 213)}
+            {"name": "Vùng 2", "xywh": (138, 396, 437, 246)},
+            {"name": "Vùng 3", "xywh": (578, 396, 401, 250)},
+            {"name": "Vùng 4", "xywh": (1076, 392, 426, 239)},
+            {"name": "Vùng 5", "xywh": (1518, 392, 297, 456)}
         ]
 
         self.ORB_ROI_LARGE_CAM1_VT1_PM = [
@@ -2953,10 +2956,13 @@ class Main_Application(tk.Tk):
             ("model_CAM4_0", self.model_CAM4_0),
             ("model_CAM4_1", self.model_CAM4_1),
             ("model_CAM4_2", self.model_CAM4_2),
-            ("model_CAM5VT1_0", self.model_CAM5VT1_0),
+
+            ("model_CAM5_1", self.model_CAM5_1),
+
             ("model_CAM5VT2_0", self.model_CAM5VT2_0),
             ("model_CAM5VT2_1", self.model_CAM5VT2_1),
-            ("model_CAM5_1", self.model_CAM5_1),
+            ("model_CAM5VT2_2", self.model_CAM5VT2_2),
+
             ("model_CAM6_0", self.model_CAM6_0),
             ("model_CAM6_1", self.model_CAM6_1),
             ("model_CAM7_0", self.model_CAM7_0),
@@ -3078,10 +3084,13 @@ class Main_Application(tk.Tk):
             'model_CAM4_0': r'model/openvinos/cam4_0_openvino_model',
             'model_CAM4_1': r'model/openvinos/cam4_1_openvino_model',
             'model_CAM4_2': r'model/openvinos/cam4_2_openvino_model',
+
             'model_CAM5VT1_0': r'model/openvinos/cam5vt1_0_openvino_model',
             'model_CAM5_1': r'model/openvinos/cam5_1_openvino_model',
+
             'model_CAM5VT2_0': r'model/openvinos/cam5vt2_0_openvino_model',
             'model_CAM5VT2_1': r'model/openvinos/cam5vt2_1_openvino_model',
+            'model_CAM5VT2_2': r'model/openvinos/cam5vt2_2_openvino_model',
 
             'model_CAM6_0': r'model/openvinos/cam6_0_openvino_model',
             'model_CAM6_1': r'model/openvinos/cam6_0_openvino_model',
@@ -3632,7 +3641,7 @@ class Main_Application(tk.Tk):
             modelCAM2_VT1 = (self.model_CAM2_0, self.model_CAM2VT1_1, self.model_CAM2VT1_4)
             modelCAM3_VT1 = (self.model_CAM3_0,)
             modelCAM4_VT1 = (self.model_CAM4_0, self.model_CAM4_1, self.model_CAM4_2,)
-            modelCAM5_VT1 = (self.model_CAM5VT1_0,)
+            modelCAM5_VT1 = (self.model_CAM5VT1_0, )
             modelCAM6_VT1 = (self.model_CAM6_0, self.model_CAM6_1)
             modelCAM7_VT1 = (self.model_CAM7_0,)
             modelCAM24_VT1 = (self.model_CAM24VT1_0, self.model_CAM24VT1_1)
@@ -3806,7 +3815,7 @@ class Main_Application(tk.Tk):
             modelCAM1_VT2 = (self.model_CAM1_0,)
             modelCAM2_VT2 = (self.model_CAM2_2, self.model_CAM2_3, self.model_CAM2VT2_5)
             modelCAM3_VT2 = (self.model_CAM3_1,)
-            modelCAM5_VT2 = (self.model_CAM5_1, self.model_CAM5VT2_0, self.model_CAM5VT2_1)
+            modelCAM5_VT2 = (self.model_CAM5_1, self.model_CAM5VT2_0, self.model_CAM5VT2_1, self.model_CAM5VT2_2)
 
             futures = []
 
@@ -4090,7 +4099,7 @@ class Main_Application(tk.Tk):
                             current_model = models[1]
                             model_type = "yolo"
 
-                        if point["POINT"] in [10, 11]:#12
+                        if point["POINT"] in [10, 11, 12]:
                             current_model = models[2]
                             model_type = "yolo"
 
@@ -4148,6 +4157,10 @@ class Main_Application(tk.Tk):
                             current_model = models[0]
                             model_type = "yolo"
 
+                        if point["POINT"] in [0]:
+                            current_model = models[0]
+                            model_type = "yolo"
+
                     if cam == 6:
                         # print('cam6')
                         if point["POINT"] in [0, 1, 2, 3]:
@@ -4165,13 +4178,13 @@ class Main_Application(tk.Tk):
 
                     if cam == 24:
                         # print('cam24')
-                        if point["POINT"] in [50]:
+                        if point["POINT"] in [2, 5, 8, 9]:
                             current_model = models[0]
                             model_type = "yolo"
 
-                        # if point["POINT"] in [5, 6, 7, 9]:
-                        #     current_model = models[1]
-                        #     model_type = "yolo"
+                        if point["POINT"] in [0, 3, 4]:
+                            current_model = models[1]
+                            model_type = "yolo"
 
                 except:
                     print(traceback.format_exc())
@@ -4231,6 +4244,9 @@ class Main_Application(tk.Tk):
                         model_type = "yolo"
                     if point["POINT"] in [8]:
                         current_model = models[2]
+                        model_type = "yolo"
+                    if point["POINT"] in [0, 4]:
+                        current_model = models[3]
                         model_type = "yolo"
 
         return current_model, model_type

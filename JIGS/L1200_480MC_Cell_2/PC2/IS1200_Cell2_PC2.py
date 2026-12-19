@@ -2040,6 +2040,7 @@ class Main_Application(tk.Tk):
             ("model_CAM16_1", self.model_CAM16_1),
             ("model_CAM16_2", self.model_CAM16_2),
             ("model_CAM16vt1_3", self.model_CAM16vt1_3),
+            ("model_CAM16vt1_4", self.model_CAM16vt1_4),
             ("model_CAM17_0", self.model_CAM17_0),
             ("model_CAM17_1", self.model_CAM17_1),
             ("model_CAM17_2", self.model_CAM17_2),
@@ -2181,6 +2182,7 @@ class Main_Application(tk.Tk):
             'model_CAM16_1': r'model/cam16_1_openvino_model',
             'model_CAM16_2': r'model/cam16_2_openvino_model',
             'model_CAM16vt1_3': r'model/cam16vt1_3_openvino_model',
+            'model_CAM16vt1_4': r'model/cam16vt1_4_openvino_model',
 
             'model_CAM17_0': r'model/cam17_0_openvino_model',
             'model_CAM17_1': r'model/cam17_1_openvino_model',
@@ -2205,7 +2207,7 @@ class Main_Application(tk.Tk):
 
             'model_CAM19_0': r'model/cam19_0_openvino_model',
 
-            'model_CAM26VT1_0': r'model/cam26vt1_openvino_model',
+            'model_CAM26VT1_0': r'model/cam26vt1_0_openvino_model',
 
             "model_CAM12_0_PM": r'model_PM/openvino/cam12_0_openvino_model',
             "model_CAM12_1_PM": r"model_PM/openvino/cam12_1_openvino_model",
@@ -2317,7 +2319,8 @@ class Main_Application(tk.Tk):
             modelCAM13_VT1 = (self.model_CAM13_0, self.model_CAM13_1, self.model_CAM13_2)
             modelCAM14_VT1 = (self.model_CAM14_0, self.model_CAM14_1)
             modelCAM15_VT1 = (self.model_CAM15_0, self.model_CAM15_1, self.model_CAM15_2)
-            modelCAM16_VT1 = (self.model_CAM16_0, self.model_CAM16_1, self.model_CAM16_2, self.model_CAM16vt1_3)
+            modelCAM16_VT1 = (self.model_CAM16_0, self.model_CAM16_1, self.model_CAM16_2, self.model_CAM16vt1_3,
+                              self.model_CAM16vt1_4)
             modelCAM17_VT1 = (self.model_CAM17_0, self.model_CAM17_1, self.model_CAM17_2,
                               self.model_CAM17_3, self.model_CAM17vt1_7, self.model_CAM17vt1_8)
             modelCAM18_VT1 = (self.model_CAM18_0, self.model_CAM18_1, self.model_CAM18VT1_7)
@@ -2882,12 +2885,16 @@ class Main_Application(tk.Tk):
                             current_model = models[1]
                             model_type = 'yolo'
 
-                        if point["POINT"] in [2, 26, 27]:# 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+                        if point["POINT"] in [2, 26, 27]:
                             current_model = models[2]
                             model_type = 'yolo'
 
                         if point["POINT"] in [13, 14, 15, 16]:
                             current_model = models[3]
+                            model_type = 'yolo'
+
+                        if point["POINT"] in [3, 4, 5, 6, 7, 8, 9, 10, 11, 12]:
+                            current_model = models[4]
                             model_type = 'yolo'
                     if cam == 17:
                         # print('cam17')
@@ -2928,11 +2935,11 @@ class Main_Application(tk.Tk):
                             current_model = models[2]
                             model_type = 'yolo'
 
-                    # if cam == 26:
-                        # print('cam26')
-                        # if point["POINT"] in [1]:
-                        #     current_model = models[0]
-                        #     model_type = 'yolo'
+                    if cam == 26:
+                        print('cam26')
+                        if point["POINT"] in [1]:
+                            current_model = models[0]
+                            model_type = 'yolo'
 
                 except:
                     print(traceback.format_exc())

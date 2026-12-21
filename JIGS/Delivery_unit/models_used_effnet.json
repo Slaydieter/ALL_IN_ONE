@@ -1,0 +1,305 @@
+{
+  "MODEL_PATHS": {
+    "cam1_1_vt1": "D:\\Delivery_project\\models_effnet\\cam1_1_vt1.onnx",
+    "cam1_2_vt1": "D:\\Delivery_project\\models_effnet\\cam1_2_vt1.onnx",
+    "cam2_vt1": "D:\\Delivery_project\\models_effnet\\cam2_vt1.onnx",
+    "cam3_vt1": "D:\\Delivery_project\\models_effnet\\cam3_vt1.onnx",
+    "cam4_1_vt1": "D:\\Delivery_project\\models_effnet\\cam4_1_vt1.onnx",
+    "cam4_2_vt1": "D:\\Delivery_project\\models_effnet\\cam4_2_vt1.onnx",
+    "cam7_vt1": "D:\\Delivery_project\\models_effnet\\cam7_vt1.onnx",
+    "cam8_1_vt1": "D:\\Delivery_project\\models_effnet\\cam8_1_vt1.onnx",
+    "cam8_2_vt1": "D:\\Delivery_project\\models_effnet\\cam8_2_vt1.onnx",
+    "cam8_3_vt1": "D:\\Delivery_project\\models_effnet\\cam8_3_vt1.onnx",
+    "cam3_1_vt2": "D:\\Delivery_project\\models_effnet\\cam3_1_vt2.onnx",
+    "cam3_2_vt2": "D:\\Delivery_project\\models_effnet\\cam3_2_vt2.onnx",
+    "cam3_3_vt2": "D:\\Delivery_project\\models_effnet\\cam3_3_vt2.onnx",
+    "cam3_4_vt2": "D:\\Delivery_project\\models_effnet\\cam3_4_vt2.onnx",
+    "cam3_5_vt2": "D:\\Delivery_project\\models_effnet\\cam3_5_vt2.onnx",
+    "cam3_6_vt2": "D:\\Delivery_project\\models_effnet\\cam3_6_vt2.onnx",
+    "cam3_7_vt2": "D:\\Delivery_project\\models_effnet\\cam3_7_vt2.onnx",
+    "cam3_8_vt2": "D:\\Delivery_project\\models_effnet\\cam3_8_vt2.onnx",
+    "cam3_9_vt2": "D:\\Delivery_project\\models_effnet\\cam3_9_vt2.onnx",
+    "cam9_1_vt2": "D:\\Delivery_project\\models_effnet\\cam9_1_vt2.onnx",
+    "cam9_2_vt2": "D:\\Delivery_project\\models_effnet\\cam9_2_vt2.onnx",
+    "cam9_3_vt2": "D:\\Delivery_project\\models_effnet\\cam9_3_vt2.onnx",
+    "cam9_4_vt2": "D:\\Delivery_project\\models_effnet\\cam9_4_vt2.onnx",
+    "cam1_1_vt3": "D:\\Delivery_project\\models_effnet\\cam1_1_vt3.onnx",
+    "cam1_2_vt3": "D:\\Delivery_project\\models_effnet\\cam1_2_vt3.onnx",
+    "cam1_3_vt3": "D:\\Delivery_project\\models_effnet\\cam1_3_vt3.onnx",
+    "cam1_4_vt3": "D:\\Delivery_project\\models_effnet\\cam1_4_vt3.onnx",
+    "cam1_5_vt3": "D:\\Delivery_project\\models_effnet\\cam1_5_vt3.onnx",
+    "cam2_vt3": "D:\\Delivery_project\\models_effnet\\cam2_vt3.onnx",
+    "cam4_1_vt3": "D:\\Delivery_project\\models_effnet\\cam4_1_vt3.onnx",
+    "cam4_2_vt3": "D:\\Delivery_project\\models_effnet\\cam4_2_vt3.onnx",
+    "cam5_1_vt3": "D:\\Delivery_project\\models_effnet\\cam5_1_vt3.onnx",
+    "cam5_2_vt3": "D:\\Delivery_project\\models_effnet\\cam5_2_vt3.onnx",
+    "cam6_1_vt3": "D:\\Delivery_project\\models_effnet\\cam6_1_vt3.onnx",
+    "cam6_2_vt3": "D:\\Delivery_project\\models_effnet\\cam6_2_vt3.onnx",
+    "cam6_3_vt3": "D:\\Delivery_project\\models_effnet\\cam6_3_vt3.onnx",
+    "cam7_1_vt3": "D:\\Delivery_project\\models_effnet\\cam7_1_vt3.onnx",
+    "cam7_2_vt3": "D:\\Delivery_project\\models_effnet\\cam7_2_vt3.onnx",
+    "cam7_3_vt3": "D:\\Delivery_project\\models_effnet\\cam7_3_vt3.onnx",
+    "cam3_1_vt4": "D:\\Delivery_project\\models_effnet\\cam3_1_vt4.onnx",
+    "cam3_2_vt4": "D:\\Delivery_project\\models_effnet\\cam3_2_vt4.onnx",
+    "cam8_1_vt4": "D:\\Delivery_project\\models_effnet\\cam8_1_vt4.onnx",
+    "cam8_2_vt4": "D:\\Delivery_project\\models_effnet\\cam8_2_vt4.onnx",
+    "cam8_3_vt4": "D:\\Delivery_project\\models_effnet\\cam8_3_vt4.onnx",
+    "cam8_4_vt4": "D:\\Delivery_project\\models_effnet\\cam8_4_vt4.onnx"
+  },
+  "MODEL_GROUPS": {
+    "VT1": {
+      "CAM1": {
+        "cam1_1_vt1": [
+          0,
+          3,
+          4,
+          6
+        ],
+        "cam1_2_vt1": [
+          1,
+          2,
+          5,
+          7
+        ]
+      },
+      "CAM2": {
+        "cam2_vt1": [
+          0,
+          1
+        ]
+      },
+      "CAM3": {
+        "cam3_vt1": [
+          0,
+          1
+        ]
+      },
+      "CAM4": {
+        "cam4_1_vt1": [
+          0,
+          3
+        ],
+        "cam4_2_vt1": [
+          1,
+          2
+        ]
+      },
+      "CAM7": {
+        "cam7_vt1": [
+          0
+        ]
+      },
+      "CAM8": {
+        "cam8_1_vt1": [
+          0
+        ],
+        "cam8_2_vt1": [
+          1
+        ],
+        "cam8_3_vt1": [
+          2
+        ]
+      }
+    },
+    "VT2": {
+      "CAM3": {
+        "cam3_1_vt2": [
+          0,
+          4,
+          8,
+          17
+        ],
+        "cam3_2_vt2": [
+          1,
+          5,
+          13,
+          18,
+          21
+        ],
+        "cam3_3_vt2": [
+          2,
+          6,
+          10,
+          19,
+          22
+        ],
+        "cam3_4_vt2": [
+          3,
+          7,
+          20,
+          23,
+          24
+        ],
+        "cam3_5_vt2": [
+          11,
+          16,
+          25
+        ],
+        "cam3_6_vt2": [
+          14,
+          30
+        ],
+        "cam3_7_vt2": [
+          15,
+          31
+        ],
+        "cam3_8_vt2": [
+          12,
+          32
+        ],
+        "cam3_9_vt2": [
+          9
+        ]
+      },
+      "CAM9": {
+        "cam9_1_vt2": [
+          0
+        ],
+        "cam9_2_vt2": [
+          1
+        ],
+        "cam9_3_vt2": [
+          2
+        ],
+        "cam9_4_vt2": [
+          3
+        ]
+      }
+    },
+    "VT3": {
+      "CAM1": {
+        "cam1_1_vt3": [
+          0,
+          2,
+          6,
+          9
+        ],
+        "cam1_2_vt3": [
+          3,
+          7,
+          10
+        ],
+        "cam1_3_vt3": [
+          4,
+          11,
+          15,
+          18
+        ],
+        "cam1_4_vt3": [
+          5,
+          12,
+          19
+        ],
+        "cam1_5_vt3": [
+          8,
+          13,
+          17
+        ]
+      },
+      "CAM2": {
+        "cam2_vt3": [
+          0,
+          1
+        ]
+      },
+      "CAM4": {
+        "cam4_1_vt3": [
+          0,
+          2
+        ],
+        "cam4_2_vt3": [
+          1
+        ]
+      },
+      "CAM5": {
+        "cam5_1_vt3": [
+          0,
+          1,
+          2
+        ],
+        "cam5_2_vt3": [
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      "CAM6": {
+        "cam6_1_vt3": [
+          2,
+          3
+        ],
+        "cam6_2_vt3": [
+          4,
+          1
+        ],
+        "cam6_3_vt3": [
+          5,
+          7
+        ]
+      },
+      "CAM7": {
+        "cam7_1_vt3": [
+          0,
+          4,
+          6
+        ],
+        "cam7_2_vt3": [
+          2,
+          3,
+          7
+        ],
+        "cam7_3_vt3": [
+          5,
+          8,
+          9
+        ]
+      }
+    },
+    "VT4": {
+      "CAM3": {
+        "cam3_1_vt4": [
+          0,
+          1,
+          5
+        ],
+        "cam3_2_vt4": [
+          2,
+          3,
+          6
+        ]
+      },
+      "CAM8": {
+        "cam8_1_vt4": [
+          0,
+          4,
+          5,
+          9,
+          15,
+          20
+        ],
+        "cam8_2_vt4": [
+          1,
+          7,
+          10,
+          13,
+          14
+        ],
+        "cam8_3_vt4": [
+          2,
+          8,
+          11,
+          16,
+          19
+        ],
+        "cam8_4_vt4": [
+          3,
+          6,
+          12,
+          17,
+          18
+        ]
+      }
+    }
+  }
+}

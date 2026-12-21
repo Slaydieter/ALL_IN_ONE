@@ -1448,7 +1448,7 @@ class MainApplication(tk.Tk):
         self.columnconfigure(0, minsize=800, weight=1)
 
         # Mode state
-        self.PM = False
+        self.PM = True
         self.is_loading_recipe = False
         self.recipe_loaded = False
 

@@ -102,6 +102,8 @@ def main():
     if not sources or any(not p.is_file() or p.suffix.lower() != ".onnx" for p in sources):
         parser.error("Cần file .onnx hoặc thư mục chứa các file .onnx")
     core = ov.Core()
+    # Tránh giữ khóa model.bin khi đổi tên thư mục tạm trên Windows.
+    core.set_property({'ENABLE_MMAP': False})
     for source in sources:
         convert(source, args.output, core)
 

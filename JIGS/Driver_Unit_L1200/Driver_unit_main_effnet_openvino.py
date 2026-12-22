@@ -809,7 +809,6 @@ class Main_Application(tk.Tk):
             self.start_time = time.time()
             self.widget_result_check.label_image_1.configure(text="Starting check", image='')
             self.widget_result_check.label2.configure(text="NONE", bg='yellow')
-            self.results_queue.queue.clear()
             self.widget_station_infor.label_5.configure(text=self.databacode, fg='blue')  # Hiển thị barcode
             self.widget_result_check.listNGbox.delete(0, tk.END)
             self.list_ng.clear()

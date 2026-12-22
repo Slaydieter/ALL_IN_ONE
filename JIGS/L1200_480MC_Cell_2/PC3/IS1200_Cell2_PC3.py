@@ -325,7 +325,7 @@ class Buttom_frame(tk.Frame):
             else:
                 print(f"{labels[index]} image is not available.")
         except Exception:
-            print(traceback.format_exc())
+            app_ui.report_exception("Hiển thị ảnh kiểm tra", sys.exc_info()[1])
 
     def hienthicam21_vt1(self):
         self._show_cam(0)
@@ -402,10 +402,15 @@ class Buttom_frame(tk.Frame):
             app_ui.last_ng_imgtk = imgtk
             app_ui.last_display_mode = "ng_grid"
         except Exception:
-            print(traceback.format_exc())
+            app_ui.report_exception("Hiển thị ảnh kiểm tra", sys.exc_info()[1])
 
 
-class Main_Application(tk.Tk):
+# Dùng được cả khi chép cell2_runtime.py cạnh file PC và khi chạy trong repo.
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from cell2_runtime import CellRuntime, WatchedPool
+
+
+class Main_Application(CellRuntime, tk.Tk):
     SAVE_ALL_DIR = r"E:\save_all_file"
 
     def _init_runtime_monitoring(self):
@@ -422,7 +427,6 @@ class Main_Application(tk.Tk):
         self.master_link_connected = False
         self.master_link_lost_reported = False
         self.master_link_seq = 0
-        self.master_log_queue = queue.Queue(maxsize=500)
         self.serial_reconnect_lock = threading.Lock()
         self.serial_connected_once = False
         self.serial_error_reported = False
@@ -433,40 +437,15 @@ class Main_Application(tk.Tk):
         code = str(code or "GENERAL")
         message = str(message or "").replace("\r", " ").replace("\n", " | ")
         line = f"[{ts}][{self.PC_ID}] - [{level}][{code}] {message}"
-        print(line)
+        print(line, flush=True)
         try:
             path = os.path.join(self.log_dir, f"IS1200_Cell2_{self.PC_ID}_{datetime.now().strftime('%Y-%m-%d')}.log")
             with self._log_file_lock:
                 with open(path, "a", encoding="utf-8") as f:
                     f.write(line + "\n")
-        except Exception:
-            pass
+        except OSError as exc:
+            print(f"[ERROR] Không ghi được file log: {exc}")
         return line
-
-    def _queue_remote_log(self, level, code, message):
-        payload = {
-            "type": "LOG", "pc": self.PC_ID,
-            "level": str(level or "INFO").upper(),
-            "code": str(code or "GENERAL"),
-            "message": str(message or ""),
-            "ts": datetime.now().isoformat(timespec="milliseconds"),
-        }
-        try:
-            self.master_log_queue.put_nowait(payload)
-        except queue.Full:
-            try:
-                self.master_log_queue.get_nowait()
-            except Exception:
-                pass
-            try:
-                self.master_log_queue.put_nowait(payload)
-            except Exception:
-                pass
-
-    def log_event(self, level, code, message, source=None, send_remote=True):
-        self._write_local_log(level, code, message)
-        if send_remote:
-            self._queue_remote_log(level, code, message)
 
     @staticmethod
     def _socket_send_json_line(sock, payload):
@@ -479,8 +458,8 @@ class Main_Application(tk.Tk):
         self.master_link_connected = False
         self.log_event(
             "ERROR", "PC1_HEARTBEAT_LOST",
-            f"Khong nhan phan hoi heartbeat tu PC1 {self.PC1_IP}:{self.master_log_port}",
-            send_remote=False,
+            f"Không nhận được phản hồi từ PC1 {self.PC1_IP}:{self.master_log_port}",
+            send_remote=True,
         )
         try:
             self.ui_queue.put({"type": "master_connection_lost"})
@@ -492,7 +471,7 @@ class Main_Application(tk.Tk):
         self.master_link_lost_reported = False
         self.master_link_connected = True
         if was_lost:
-            self.log_event("INFO", "PC1_HEARTBEAT_RESTORED", "Ket noi heartbeat toi PC1 da phuc hoi")
+            self.log_event("RECOVERED", "PC1_HEARTBEAT_RESTORED", "Đã kết nối lại với PC1")
 
     def master_heartbeat_loop(self):
         """Persistent TCP heartbeat every 0.5s. Startup before PC1 is intentionally silent."""
@@ -511,8 +490,10 @@ class Main_Application(tk.Tk):
                     self.master_link_ever_connected = True
                     misses = 0
                     recv_buffer.clear()
+                    if not first_connect:
+                        self.remind(reconnect=True)
                     if first_connect:
-                        self._write_local_log("INFO", "PC1_HEARTBEAT_CONNECTED", f"Connected {self.PC1_IP}:{self.master_log_port}")
+                        self._write_local_log("INFO", "PC1_HEARTBEAT_CONNECTED", f"Đã kết nối PC1 tại {self.PC1_IP}:{self.master_log_port}")
                     else:
                         self._notify_master_restored()
                 except Exception:
@@ -524,33 +505,24 @@ class Main_Application(tk.Tk):
                     sock = None
                     if self.master_link_ever_connected:
                         self._notify_master_lost()
+                    elif time.monotonic() - self.started > 20:
+                        self.log_event("ERROR", "PC1_UNREACHABLE",
+                                       f"Chưa kết nối được PC1 tại {self.PC1_IP}:{self.master_log_port}. Kiểm tra mạng.")
                     time.sleep(0.5)
                     continue
 
             try:
                 self.master_link_seq += 1
                 seq = self.master_link_seq
+                # LOG_ACK xác nhận từng bản ghi. PONG không thay thế ACK.
+                pending = self.events.batch()
+                acknowledged = set()
+                for item in pending:
+                    self._socket_send_json_line(sock, item)
                 self._socket_send_json_line(sock, {
                     "type": "PING", "pc": self.PC_ID, "seq": seq,
                     "ts": datetime.now().isoformat(timespec="milliseconds"),
                 })
-
-                # Flush a bounded number of log records per heartbeat so heartbeat is never starved.
-                sent_records = []
-                for _ in range(20):
-                    try:
-                        item = self.master_log_queue.get_nowait()
-                    except Empty:
-                        break
-                    try:
-                        self._socket_send_json_line(sock, item)
-                        sent_records.append(item)
-                    except Exception:
-                        try:
-                            self.master_log_queue.put_nowait(item)
-                        except Exception:
-                            pass
-                        raise
 
                 got_pong = False
                 deadline = time.monotonic() + 0.42
@@ -573,9 +545,12 @@ class Main_Application(tk.Tk):
                             payload = json.loads(raw.decode("utf-8", errors="replace"))
                         except Exception:
                             continue
+                        if payload.get("type") == "LOG_ACK":
+                            acknowledged.add(payload.get("id"))
                         if str(payload.get("type") or "").upper() == "PONG" and payload.get("seq") == seq:
                             got_pong = True
                             break
+                self.events.ack([item["id"] for item in pending if item["id"] in acknowledged])
                 if got_pong:
                     misses = 0
                     self.master_link_connected = True
@@ -595,11 +570,14 @@ class Main_Application(tk.Tk):
 
             elapsed = time.monotonic() - cycle_started
             if elapsed < 0.5:
-                time.sleep(0.5 - elapsed)
+                self.master_link_stop_event.wait(0.5 - elapsed)
+        if sock is not None:
+            sock.close()
 
 
     def _ensure_serial_connected(self):
-        """Ensure COM1 is open; reconnect automatically after transient disconnects."""
+        if self.closing:
+            return False
         ser = getattr(self, "ser", None)
         if ser is not None and getattr(ser, "is_open", False):
             return True
@@ -618,13 +596,13 @@ class Main_Application(tk.Tk):
                 self.serial_connected_once = True
                 self.serial_error_reported = False
                 if was_problem or was_connected_before:
-                    self.log_event("INFO", "SERIAL_COM1_RECONNECTED", "COM1 ket noi lai thanh cong")
+                    self.recover("COM1", "COM1 đã kết nối lại")
                 return True
             except Exception as exc:
                 self.ser = None
                 if not bool(getattr(self, "serial_error_reported", False)):
                     self.serial_error_reported = True
-                    self.log_event("ERROR", "SERIAL_COM1_DISCONNECTED", f"Khong mo/ket noi duoc COM1: {exc}")
+                    self.fault("COM1", "SERIAL_COM1_DISCONNECTED", f"Không mở được COM1. Kiểm tra cáp và cổng: {exc}")
                 return False
 
     def _mark_serial_failed(self, exc, context=""):
@@ -638,7 +616,7 @@ class Main_Application(tk.Tk):
         if not bool(getattr(self, "serial_error_reported", False)):
             self.serial_error_reported = True
             suffix = f" | context={context}" if context else ""
-            self.log_event("ERROR", "SERIAL_COM1_IO_ERROR", f"Mat giao tiep COM1: {exc}{suffix}")
+            self.fault("COM1", "SERIAL_COM1_IO_ERROR", f"Mất giao tiếp COM1: {exc}{suffix}")
 
     def _serial_write_safe(self, data, context=""):
         if not self._ensure_serial_connected():
@@ -682,11 +660,11 @@ class Main_Application(tk.Tk):
                 try:
                     self.log_event(
                         "ERROR", "SERIAL_WORKER_CRASH",
-                        f"Serial worker {worker_name} bi dung bat ngo: {exc}"
+                        f"Luồng cổng COM {worker_name} dừng bất thường: {exc}"
                     )
                 except Exception:
                     pass
-                print(traceback.format_exc())
+                self.report_exception("Xử lý dữ liệu", sys.exc_info()[1])
 
         thread = threading.Thread(
             target=_runner,
@@ -757,7 +735,7 @@ class Main_Application(tk.Tk):
             return DEFAULT_MARKET
         except Exception:
             print("[MARKET] PC3 lỗi đọc market_state.json:")
-            print(traceback.format_exc())
+            self.report_exception("Đọc thị trường", sys.exc_info()[1])
             return DEFAULT_MARKET
 
     def save_market_mode(self):
@@ -768,7 +746,7 @@ class Main_Application(tk.Tk):
             os.replace(tmp_path, MARKET_STATE_FILE)
         except Exception:
             print("[MARKET] PC3 lỗi lưu market_state.json:")
-            print(traceback.format_exc())
+            self.report_exception("Lưu thị trường", sys.exc_info()[1])
             try:
                 if os.path.exists(tmp_path):
                     os.remove(tmp_path)
@@ -785,7 +763,7 @@ class Main_Application(tk.Tk):
         if os.path.exists(preferred):
             return preferred
         if os.path.exists(legacy):
-            print(f"[MARKET][WARNING] Thiếu {preferred}; tạm dùng ảnh cũ {legacy}")
+            self.log_event("WARNING", "REFERENCE_FALLBACK", f"Thiếu {preferred}, đang dùng ảnh cũ {legacy}")
             return legacy
         return preferred
 
@@ -803,7 +781,7 @@ class Main_Application(tk.Tk):
             return True
         except Exception:
             print(f"[MARKET] PC3 không load được ảnh gốc CAM11_VT2: {path}")
-            print(traceback.format_exc())
+            self.report_exception("Đổi ảnh gốc", sys.exc_info()[1])
             return False
 
     def is_point_enabled_for_market(self, cam, vitri, point):
@@ -865,6 +843,7 @@ class Main_Application(tk.Tk):
         super().__init__()
         self.PC_ID = "PC3"
         self._init_runtime_monitoring()
+        self.init_cell()
         self.title("Giao Dien Inside 2025")
         self.geometry('1200x900')
         self.grid()
@@ -908,6 +887,7 @@ class Main_Application(tk.Tk):
         # Phase 2-4: PC3 là worker, PC1 là máy master/image server
         self.PC_ID = "PC3"
         self.PC1_IP = self.server_ip
+        threading.Thread(target=self.master_heartbeat_loop, daemon=True).start()
         self.current_cycle_id = None
         self.processing_cycle_id = None
         self.image_send_lock = threading.Lock()
@@ -948,9 +928,7 @@ class Main_Application(tk.Tk):
         self.reconnect_waiting = {cam: False for cam in cam_list}
 
         self.init_all_cameras()
-        self.Init_load_all_models()
-        self.warmup_all_models()
-        self.Init_load_all_models_patchcore()
+        self.activate_models(self.prepare_models(initial=True))
         self.Init_load_toado()
         self.lable_ng = None
         self.allow_put = False
@@ -998,11 +976,11 @@ class Main_Application(tk.Tk):
         # Executor architecture: keep control/camera/image/point/save workloads isolated.
         # This prevents nested ThreadPool starvation where process_image waits for
         # process_single_point tasks queued behind itself in the same pool.
-        self.executor_control = ThreadPoolExecutor(max_workers=6, thread_name_prefix="PC3-CTRL")
-        self.executor_camera = ThreadPoolExecutor(max_workers=10, thread_name_prefix="PC3-CAM")
-        self.executor_process = ThreadPoolExecutor(max_workers=10, thread_name_prefix="PC3-IMG")
-        self.executor_point = ThreadPoolExecutor(max_workers=4, thread_name_prefix="PC3-POINT")
-        self.executor_save = ThreadPoolExecutor(max_workers=8, thread_name_prefix="PC3-SAVE")
+        self.executor_control = WatchedPool(self, max_workers=6, thread_name_prefix="PC3-CTRL")
+        self.executor_camera = WatchedPool(self, max_workers=10, thread_name_prefix="PC3-CAM")
+        self.executor_process = WatchedPool(self, max_workers=10, thread_name_prefix="PC3-IMG")
+        self.executor_point = WatchedPool(self, max_workers=4, thread_name_prefix="PC3-POINT")
+        self.executor_save = WatchedPool(self, max_workers=8, thread_name_prefix="PC3-SAVE")
         # Backward-compatible aliases for any legacy/non-critical code path.
         self.executor = self.executor_control
         self.executor_ai = self.executor_camera
@@ -1140,7 +1118,7 @@ class Main_Application(tk.Tk):
                     sock.sendto(raw, (self.DASHBOARD_IP, self.DASHBOARD_EVENT_PORT))
                     sock.close()
                 except Exception as exc:
-                    print(f"[READY] {self.APP_PC_ID} gửi Dashboard lỗi: {exc}")
+                    self.log_event("WARNING", "DASHBOARD_SEND", f"Không gửi được trạng thái tới Dashboard: {exc}")
                 if i + 1 < max(1, int(repeat)):
                     time.sleep(0.08)
 
@@ -1201,6 +1179,7 @@ class Main_Application(tk.Tk):
             menu=mode_menu
         )
 
+        self.add_reload(menubar)
         self.config(menu=menubar)
 
     # ======================================================
@@ -1246,7 +1225,7 @@ class Main_Application(tk.Tk):
 
         self.clear_ui()
 
-        self.config(menu="")
+        self.create_menu()
 
         self.widget_station_infor = StationInfor(self, pm_mode=False)
         self.widget_station_infor.grid(
@@ -1303,9 +1282,16 @@ class Main_Application(tk.Tk):
     # CAMERA INIT & READER
     # ──────────────────────────────────────────────
 
+    def open_camera_safe(self, cam_index):
+        try:
+            return self.Init_camera(cam_index)
+        except Exception as exc:
+            self.report_exception(f"Mở camera USB số {cam_index}", exc)
+            return None
+
     def Init_camera(self, cam_index):
-        if cam_index is None:
-            print(f"cam_index is None, skip")
+        if cam_index is None or cam_index == -1:
+            print("Không tìm thấy camera tại cổng USB đã cấu hình.")
             return None
         print(f"Opening cam index {cam_index}")
         cap = cv2.VideoCapture(cam_index, cv2.CAP_DSHOW)
@@ -1331,14 +1317,18 @@ class Main_Application(tk.Tk):
                        self.cam20, self.cam21, self.cam22, self.cam23, self.cam25]
 
         with ThreadPoolExecutor(max_workers=7) as executor:
-            results = list(executor.map(self.Init_camera, cam_indices))
+            results = list(executor.map(self.open_camera_safe, cam_indices))
 
         self.cap8, self.cap9, self.cap10, self.cap11, \
         self.cap20, self.cap21, self.cap22, self.cap23, self.cap25 = results
         print(results)
 
         # ✅ Kiểm tra ngay sau khi mở — camera nào None → báo popup ngay lập tức
-        failed_cams = [cam_id for cam_id, cap in enumerate(results) if cap is None]
+        self.camera_start = time.monotonic()
+        self.camera_ids = [8, 9, 10, 11, 20, 21, 22, 23, 25]
+        failed_cams = [cam for cam, cap in zip(self.camera_ids, results) if cap is None]
+        for cam in failed_cams:
+            self.camera_down(cam, "Không mở được khi khởi động", "CAMERA_STARTUP_ERROR")
         if failed_cams:
             # Đẩy vào ui_queue để hiện popup từ main thread (an toàn với Tkinter)
             self.ui_queue.put({
@@ -1347,7 +1337,7 @@ class Main_Application(tk.Tk):
             })
 
         # Chỉ tạo thread MỚI nếu chưa có thread đang chạy cho cam đó
-        for idx, (cam_so, cap) in enumerate(zip([8, 9, 10, 11, 20, 21, 22, 23, 25], results)):
+        for idx, (cam_so, cap) in enumerate(zip(self.camera_ids, results)):
             thread_name = f"CamReader_{cam_so}"
             alive = any(t.name == thread_name and t.is_alive() for t in threading.enumerate())
             if not alive:
@@ -1388,30 +1378,21 @@ class Main_Application(tk.Tk):
                 # TRƯỜNG HỢP 1: cap = None → cần reconnect
                 # ══════════════════════════════════════════
                 if cap is None:
-                    cam_index = getattr(self, f"cam{cam_id}", None)
-                    if cam_index is None:
-                        time.sleep(RECONNECT_DELAY * 2)
-                        continue
-
-                    print(f"[CAM {cam_id}] Reconnect attempt "
-                          f"{self.cam_reconnect_attempts[cam_id] + 1}/{self.MAX_RECONNECT}...")
-
-                    new_cap = self.Init_camera(cam_index)
+                    cam_index = self.reconnect_index(cam_id)
+                    new_cap = self.Init_camera(cam_index) if cam_index is not None else None
 
                     if new_cap is not None:
                         # ✅ Reconnect thành công
                         setattr(self, f"cap{cam_id}", new_cap)
-                        self.cam_reconnect_attempts[cam_id] = 0
                         fail_read = 0
-                        popup_shown = False
-                        print(f"[CAM {cam_id}] ✅ Reconnected successfully")
                     else:
                         # ❌ Lần này thất bại
                         self.cam_reconnect_attempts[cam_id] += 1
                         attempts = self.cam_reconnect_attempts[cam_id]
-                        print(f"[CAM {cam_id}] ❌ Reconnect failed ({attempts}/{self.MAX_RECONNECT})")
 
                         if attempts >= self.MAX_RECONNECT and not popup_shown:
+                            self.log_event("ERROR", "CAMERA_RECONNECT_FAILED",
+                                           f"CAM{cam_id} | Kết nối lại thất bại {attempts} lần. Vẫn đang thử.")
                             # Hiện popup sau đúng MAX_RECONNECT lần thất bại
                             popup_shown = True
                             self.ui_queue.put({
@@ -1427,7 +1408,7 @@ class Main_Application(tk.Tk):
                 # TRƯỜNG HỢP 2: isOpened() = False
                 # ══════════════════════════════════════════
                 if not cap.isOpened():
-                    print(f"[CAM {cam_id}] isOpened=False → release & retry")
+                    self.camera_down(cam_id, "Camera đã đóng")
                     try:
                         cap.release()
                     except Exception:
@@ -1444,20 +1425,15 @@ class Main_Application(tk.Tk):
 
                 if ret and frame is not None and frame.size > 0:
                     fail_read = 0
-                    # Reconnect thành công rồi đọc được frame → reset hoàn toàn
-                    if self.cam_reconnect_attempts[cam_id] > 0:
+                    # Chỉ đặt lại bộ đếm khi đã nhận ảnh hợp lệ từ đúng thiết bị.
+                    if self.publish_frame(cam_id, cap, frame):
                         self.cam_reconnect_attempts[cam_id] = 0
                         popup_shown = False
-                        print(f"[CAM {cam_id}] ✅ Reading OK — reconnect counter reset")
-                    with self.frame_lock:
-                        self.latest_frames[cam_id] = frame.copy()
                 else:
                     fail_read += 1
-                    if fail_read % 5 == 0:
-                        print(f"[CAM {cam_id}] read failed × {fail_read}")
 
                     if fail_read >= MAX_FAIL_READ:
-                        print(f"[CAM {cam_id}] too many read failures → force reconnect")
+                        self.camera_down(cam_id, f"Không đọc được ảnh {fail_read} lần liên tiếp")
                         try:
                             cap.release()
                         except Exception:
@@ -1468,7 +1444,7 @@ class Main_Application(tk.Tk):
                         continue
 
             except Exception as e:
-                print(f"[CAM {cam_id}] ❌ Exception: {e}")
+                self.camera_down(cam_id, f"Lỗi đọc ảnh ({e})")
                 try:
                     cap = getattr(self, f"cap{cam_id}", None)
                     if cap:
@@ -1523,7 +1499,7 @@ class Main_Application(tk.Tk):
 
             for attempt in range(1, MAX_BLACK_RETRY + 1):
                 with self.frame_lock:
-                    frame1 = self.latest_frames.get(cam_so)
+                    frame1 = self.fresh_frame(cam_so)
 
                 if frame1 is None or self.is_black_image(frame1, threshold=20) or self.is_blurry(frame1, threshold=80):
                     black_count += 1
@@ -1544,7 +1520,7 @@ class Main_Application(tk.Tk):
                             waited += 0.4
 
                             with self.frame_lock:
-                                temp_frame = self.latest_frames.get(cam_so)
+                                temp_frame = self.fresh_frame(cam_so)
 
                             if temp_frame is None:
                                 continue
@@ -1609,7 +1585,7 @@ class Main_Application(tk.Tk):
                     else:
                         print(f"[CAM22] Giữ nguyên: mae_curr={mae_curr:.1f} <= mae_flip={mae_flip:.1f}")
                 except Exception as e:
-                    print(f"[CAM20] Auto-orient lỗi: {e}")
+                    self.report_exception("Xoay ảnh CAM20", e)
                 # # 🛡 BẮT BUỘC copy – tránh bị ghi đè từ driver cam
                 frame = frame.copy()
 
@@ -1664,14 +1640,14 @@ class Main_Application(tk.Tk):
             pass
 
         setattr(self, f"cap{cam_id}", None)
-        with self.frame_lock:
-            self.latest_frames[cam_id] = None  # ← Lưu ý: latest_frames cũng phải là key theo cam_id thật
+        self.camera_down(cam_id, "Ảnh không ổn định, đang kết nối lại")
 
         self.reconnect_waiting[cam_id] = True
         self.cam_reconnect_attempts[cam_id] += 1
 
         if self.cam_reconnect_attempts[cam_id] >= self.MAX_RECONNECT:
-            self.show_reconnect_failed_popup(cam_id)
+            self.ui_queue.put({"type": "camera_error_popup", "cam_id": cam_id,
+                               "attempts": self.cam_reconnect_attempts[cam_id]})
 
     # ──────────────────────────────────────────────
     # ON CLOSING
@@ -1679,6 +1655,8 @@ class Main_Application(tk.Tk):
 
     def on_closing(self):
         """Đóng app — set camera_running=False để tất cả reader thread tự thoát"""
+        self.closing = True
+        self.app_ready = False
         print("🛑 Shutting down application...")
         self.master_link_stop_event.set()
         self.camera_running = False
@@ -1703,11 +1681,21 @@ class Main_Application(tk.Tk):
                 self.executor_control, self.executor_camera, self.executor_process,
                 self.executor_point, self.executor_save):
             try:
-                _executor.shutdown(wait=False, cancel_futures=True)
+                if self.restart_requested:
+                    _executor.shutdown(wait=True)
+                else:
+                    _executor.shutdown(wait=False, cancel_futures=True)
             except TypeError:
                 _executor.shutdown(wait=False)
             except Exception:
                 pass
+        for port in ("ser", "initProcess"):
+            handle = vars(self).get(port)
+            if handle is not None:
+                try:
+                    handle.close()
+                except Exception as exc:
+                    self.report_exception("Đóng cổng thiết bị", exc)
         self.destroy()
 
     # ──────────────────────────────────────────────
@@ -1757,7 +1745,11 @@ class Main_Application(tk.Tk):
         return result
 
     def map_cam(self):
-        resolved = self.resolve(self.CAM_LOCATION_REF)
+        try:
+            resolved = self.resolve(self.CAM_LOCATION_REF)
+        except Exception as exc:
+            self.report_exception("Tìm camera theo cổng USB", exc)
+            resolved = dict.fromkeys(self.CAM_LOCATION_REF)
         print("\n[2] Kết quả mapping:")
         print("-" * 40)
         for cam_name in sorted(resolved):
@@ -1853,11 +1845,13 @@ class Main_Application(tk.Tk):
                         self._active_cam11_ref_path = paths[name]
 
         except Exception as exc:
-            self.log_event("ERROR", "ORB_REFERENCE_LOAD_ERROR", f"Loi load anh ORB/reference: {exc}")
-            print(traceback.format_exc())
+            self.log_event("ERROR", "ORB_REFERENCE_LOAD_ERROR", f"Không mở được ảnh gốc ORB: {exc}")
+            self.report_exception("Xử lý dữ liệu", sys.exc_info()[1])
 
     def load_orrigin_image_orb(self, path):
         ref_img = cv2.imread(path)
+        if ref_img is None:
+            raise FileNotFoundError(f"Không đọc được ảnh gốc {path}")
         ref_gray = cv2.cvtColor(ref_img, cv2.COLOR_BGR2GRAY)
         kp1, des1 = self.orb.detectAndCompute(ref_gray, None)
         return ref_img, kp1, des1
@@ -1900,83 +1894,6 @@ class Main_Application(tk.Tk):
             cv2.putText(img, f"CAM{cam} dx={dx:.1f}, dy={dy:.1f}", (x, y - 8),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
 
-    def warmup_yolo_openvino_fast(self, model, name, index, total):
-        try:
-            if not isinstance(model, YOLO):
-                return
-            t0 = time.time()
-            try:
-                ov_model = model.model.model
-                dummy = np.zeros((1, 3, 224, 224), dtype=np.float32)
-                ov_model(dummy)
-            except Exception:
-                dummy = np.zeros((224, 224, 3), dtype=np.uint8)
-                model.predict(dummy, imgsz=224, verbose=False)
-            cost = round(time.time() - t0, 3)
-            percent = int((index + 1) * 100 / total)
-            print(f"[WARMUP] {name:12s} | {index + 1}/{total} | {percent}% | {cost}s")
-        except Exception as e:
-            self.log_event("ERROR", "MODEL_WARMUP_ERROR", f"{name}: {e}")
-            print(f"[WARMUP-ERROR] {name}: {e}")
-
-    def warmup_all_models(self):
-        print("🔥 WARMUP FAST MODE")
-        starttime = time.time()
-        all_models = [
-            ("model_CAM8_0", self.model_CAM8_0),
-            ("model_CAM8_1", self.model_CAM8_1),
-            ("model_CAM8_2", self.model_CAM8_2),
-            ("model_CAM8_3", self.model_CAM8_3),
-            ("model_CAM9_0", self.model_CAM9_0),
-            ("model_CAM10_0", self.model_CAM10_0),
-            ("model_CAM10_1", self.model_CAM10_1),
-            ("model_CAM10_2", self.model_CAM10_2),
-            ("model_CAM10_3", self.model_CAM10_3),
-            ("model_CAM11_0", self.model_CAM11_0),
-            ("model_CAM11_1", self.model_CAM11_1),
-            ("model_CAM11_2", self.model_CAM11_2),
-            ("model_CAM11vt2_3", self.model_CAM11vt2_3),
-            ("model_CAM20_0", self.model_CAM20_0),
-            ("model_CAM21_0", self.model_CAM21_0),
-            ("model_CAM21_1", self.model_CAM21_1),
-            ("model_CAM21_2", self.model_CAM21_2),
-            ("model_CAM21_3", self.model_CAM21_3),
-            ("model_CAM21_4", self.model_CAM21_4),
-            ("model_CAM21_5", self.model_CAM21_5),
-            ("model_CAM21_6", self.model_CAM21_6),
-            ("model_CAM22_0", self.model_CAM22_0),
-            ("model_CAM22_1", self.model_CAM22_1),
-            ("model_CAM22_2", self.model_CAM22_2),
-            ("model_CAM22_3", self.model_CAM22_3),
-            ("model_CAM23_0", self.model_CAM23_0),
-            ("model_CAM23_1", self.model_CAM23_1),
-            ("model_CAM23_2", self.model_CAM23_2),
-            ("model_CAM23_3", self.model_CAM23_3),
-
-            ("model_CAM25vt2_0", self.model_CAM25vt2_0),
-            ("model_CAM25vt2_1", self.model_CAM25vt2_1),
-
-            ("model_CAM8_2_PM", self.model_CAM8_2_PM),
-            ("model_CAM9_0_PM", self.model_CAM9_0_PM),
-            ("model_CAM10_0_PM", self.model_CAM10_0_PM),
-            ("model_CAM10_1_PM", self.model_CAM10_1_PM),
-            ("model_CAM11_0_PM", self.model_CAM11_0_PM),
-            ("model_CAM20_0_PM", self.model_CAM20_0_PM),
-            ("model_CAM21_3_PM", self.model_CAM21_3_PM),
-            ("model_CAM21_4_PM", self.model_CAM21_4_PM),
-            ("model_CAM22_2_PM", self.model_CAM22_2_PM),
-            ("model_CAM23_0_PM", self.model_CAM23_0_PM),
-        ]
-        all_models = [(n, m) for n, m in all_models if isinstance(m, YOLO)]
-        total = len(all_models)
-        with ThreadPoolExecutor(max_workers=2) as exe:
-            futures = [exe.submit(self.warmup_yolo_openvino_fast, m, n, i, total) for i, (n, m) in
-                       enumerate(all_models)]
-            for f in as_completed(futures):
-                f.result()
-        print("✅ WARMUP DONE")
-        print(f'thoigian={time.time() - starttime:.2f}s')
-
     def load_model_patchcore(self, model_path):
         try:
             model = PatchCore(device=self.DEVICE)
@@ -1984,25 +1901,16 @@ class Main_Application(tk.Tk):
             model.eval()
             return model
         except Exception as e:
-            self.log_event("ERROR", "PATCHCORE_LOAD_ERROR", f"{model_path}: {e}")
+            self.log_event("ERROR", "PATCHCORE_LOAD_ERROR", f"Không nạp được PatchCore tại {model_path}: {e}")
             print(f"Load patchcore failed: {e}")
             return None
 
-    def Init_load_all_models_patchcore(self):
-        model_paths = {
+    @staticmethod
+    def patchcore_paths():
+        return {
             "model_CAM11vt2_D3_patchcore": r'mode_save_patchcore/cam11_vt2_d3.pth',
             "model_CAM21vt1_D13_patchcore": r'mode_save_patchcore/cam21_vt1_d13.pth',
         }
-        with ThreadPoolExecutor(max_workers=10) as executor:
-            futures = {key: executor.submit(self.load_model_patchcore, path) for key, path in model_paths.items()}
-            for key, future in futures.items():
-                try:
-                    model = future.result()
-                    setattr(self, key, model if isinstance(model, PatchCore) else None)
-                    print(f"{key} {'loaded ✅' if model else 'load FAILED'}")
-                except Exception as e:
-                    print(f"{key} ERROR: {e}")
-                    setattr(self, key, None)
 
     def load_coordinates(self, path):
         with open(path) as f:
@@ -2041,14 +1949,15 @@ class Main_Application(tk.Tk):
                     print(f"{key} loaded ✅")
             print("Init tọa độ OK ✅")
         except Exception as exc:
-            self.log_event("ERROR", "POINT_CONFIG_LOAD_ERROR", f"Loi load point_config/toado: {exc}")
-            print(traceback.format_exc())
+            self.log_event("ERROR", "POINT_CONFIG_LOAD_ERROR", f"Không đọc được cấu hình tọa độ: {exc}")
+            self.report_exception("Xử lý dữ liệu", sys.exc_info()[1])
 
     def load_model(self, model_path):
         return YOLO(model_path, task='classify')
 
-    def Init_load_all_models(self):
-        model_paths = {
+    @staticmethod
+    def openvino_paths():
+        return {
             'model_CAM8_0': r'model/cam8_0_openvino_models',
             'model_CAM8_1': r'model/cam8_1_openvino_models',
             'model_CAM8_2': r'model/cam8_2_openvino_models',
@@ -2100,18 +2009,6 @@ class Main_Application(tk.Tk):
             "model_CAM22_2_PM": "model_pm/openvino/cam22_2_openvino_models",
             "model_CAM23_0_PM": "model_pm/openvino/cam23_0_openvino_models",
         }
-        with ThreadPoolExecutor(max_workers=30) as executor:
-            futures = {key: executor.submit(self.load_model, path) for key, path in model_paths.items()}
-            for key, future in futures.items():
-                try:
-                    model = future.result()
-                    setattr(self, key, model if isinstance(model, YOLO) else None)
-                    print(f"{key} {'loaded ✅' if isinstance(model, YOLO) else 'load FAILED'}")
-                except Exception as e:
-                    self.log_event("ERROR", "MODEL_LOAD_ERROR", f"{key}: {e}")
-                    print(f"{key} ERROR: {e}")
-                    setattr(self, key, None)
-        print("Init models OK")
 
     def save_total_check(self):
         data = {
@@ -2177,7 +2074,7 @@ class Main_Application(tk.Tk):
                     pass
             self.executor_control.submit(self.process_camera_1)
         except Exception:
-            print(traceback.format_exc())
+            self.report_exception("Xử lý dữ liệu", sys.exc_info()[1])
 
     def process_camera_1(self):
         try:
@@ -2225,7 +2122,7 @@ class Main_Application(tk.Tk):
                         break
 
                 if time.time() - t0 > 2:
-                    print("⚠ timeout wait VT1 put")
+                    self.log_event("ERROR", "QUEUE_TIMEOUT", "Quá thời gian chờ đưa ảnh VT1 vào hàng đợi. Kiểm tra camera và tác vụ AI.")
                     break
 
                 time.sleep(0.001)
@@ -2240,7 +2137,7 @@ class Main_Application(tk.Tk):
             print("[VT1] READY serial worker started -> dispatch AI background")
             self.xl_queue()
         except:
-            print(traceback.format_exc())
+            self.report_exception("Kiểm tra VT1", sys.exc_info()[1])
 
     def process_camera_1_pm(self):
         try:
@@ -2276,7 +2173,7 @@ class Main_Application(tk.Tk):
                         break
 
                 if time.time() - t0 > 2:
-                    print("⚠ timeout wait VT1 put")
+                    self.log_event("ERROR", "QUEUE_TIMEOUT", "Quá thời gian chờ đưa ảnh VT1 vào hàng đợi. Kiểm tra camera và tác vụ AI.")
                     break
 
                 time.sleep(0.001)
@@ -2291,7 +2188,7 @@ class Main_Application(tk.Tk):
             print("[VT1] READY serial worker started -> dispatch AI background")
             self.xl_queue()
         except:
-            print(traceback.format_exc())
+            self.report_exception("Xử lý dữ liệu", sys.exc_info()[1])
 
     def process_camera_2(self):
         try:
@@ -2377,7 +2274,7 @@ class Main_Application(tk.Tk):
                         break
 
                 if time.time() - t0 > 3:
-                    print("⚠ timeout wait VT2 put")
+                    self.log_event("ERROR", "QUEUE_TIMEOUT", "Quá thời gian chờ đưa ảnh VT2 vào hàng đợi. Kiểm tra camera và tác vụ AI.")
                     break
 
                 time.sleep(0.001)
@@ -2399,7 +2296,7 @@ class Main_Application(tk.Tk):
             t1 = time.time()
             while not self.queue_xl_anh.empty():
                 if time.time() - t1 > 3:
-                    print("⚠ timeout clear queue")
+                    self.log_event("ERROR", "QUEUE_TIMEOUT", "Quá thời gian chờ xử lý hết ảnh. Kiểm tra camera và tác vụ AI.")
                     break
 
                 self.xl_queue()
@@ -2410,7 +2307,7 @@ class Main_Application(tk.Tk):
             self.lankt += 1
             print(f"Sau finish_one_cycle lan{self.lankt}: threads = {threading.active_count()}")
         except:
-            print(traceback.format_exc())
+            self.report_exception("Kiểm tra VT2", sys.exc_info()[1])
 
     def process_camera_2_pm(self):
         try:
@@ -2481,7 +2378,7 @@ class Main_Application(tk.Tk):
                         break
 
                 if time.time() - t0 > 3:
-                    print("⚠ timeout wait VT2 put")
+                    self.log_event("ERROR", "QUEUE_TIMEOUT", "Quá thời gian chờ đưa ảnh VT2 vào hàng đợi. Kiểm tra camera và tác vụ AI.")
                     break
 
                 time.sleep(0.001)
@@ -2503,7 +2400,7 @@ class Main_Application(tk.Tk):
             t1 = time.time()
             while not self.queue_xl_anh.empty():
                 if time.time() - t1 > 3:
-                    print("⚠ timeout clear queue")
+                    self.log_event("ERROR", "QUEUE_TIMEOUT", "Quá thời gian chờ xử lý hết ảnh. Kiểm tra camera và tác vụ AI.")
                     break
 
                 self.xl_queue()
@@ -2512,7 +2409,7 @@ class Main_Application(tk.Tk):
             # FINISH CHU KỲ
             self.finish_one_cycle()
         except:
-            print(traceback.format_exc())
+            self.report_exception("Xử lý dữ liệu", sys.exc_info()[1])
 
     def _track_image_future(self, future):
         with self.image_send_lock:
@@ -2527,17 +2424,17 @@ class Main_Application(tk.Tk):
             try:
                 ok = future.result()
                 if ok is False:
-                    self.log_event("ERROR", "IMAGE_SEND_FAILED", "image_transfer.send_image tra ve False")
+                    self.log_event("ERROR", "IMAGE_SEND_FAILED", "Gửi ảnh thất bại. Kiểm tra mạng và dịch vụ nhận ảnh trên PC1.")
             except Exception as exc:
-                self.log_event("ERROR", "IMAGE_SEND_FAILED", f"Gui anh tu PC3 ve PC1 that bai: {exc}")
-                print(traceback.format_exc())
+                self.log_event("ERROR", "IMAGE_SEND_FAILED", f"Gửi ảnh từ PC3 về PC1 thất bại: {exc}")
+                self.report_exception("Xử lý dữ liệu", sys.exc_info()[1])
 
     def finish_one_cycle(self):
         print("finish_one_cycle - PC3")
         t0 = time.time()
         while not self.queue_xl_anh.empty():
             if time.time() - t0 > 3:
-                print("⚠ timeout wait queue in finish")
+                self.log_event("ERROR", "QUEUE_TIMEOUT", "Quá thời gian chờ xử lý ảnh cuối chu kỳ. Kiểm tra camera và tác vụ AI.")
                 break
             time.sleep(0.002)
 
@@ -2556,9 +2453,9 @@ class Main_Application(tk.Tk):
                 self.PC1_IP, self.PC_ID, cycle_id=cycle_id, has_ng=local_has_ng
             )
             if cycle_done_ok is False:
-                self.log_event("ERROR", "CYCLE_DONE_SEND_FAILED", "image_transfer.send_cycle_done tra ve False")
+                self.log_event("ERROR", "CYCLE_DONE_SEND_FAILED", "Gửi thông báo kết thúc chu kỳ sang PC1 thất bại.")
         except Exception as exc:
-            self.log_event("ERROR", "CYCLE_DONE_SEND_FAILED", f"PC3 gui CYCLE_DONE ve PC1 that bai: {exc}")
+            self.log_event("ERROR", "CYCLE_DONE_SEND_FAILED", f"PC3 gửi CYCLE_DONE về PC1 thất bại: {exc}")
 
         self.step_cam = 0
         self.stop = False
@@ -2588,6 +2485,9 @@ class Main_Application(tk.Tk):
         self.ghifile(self.qty_ok, self.qty_ng, self.qty_all)
         self.ui_queue.put({"type": "final_result", "result": result})
         self.process_futures.clear()
+        with self.lifecycle:
+            if self.current_cycle_id == cycle_id:
+                self.inspecting = False
 
     def xl_queue(self):
         print(">>> enter xl_queue")
@@ -2686,7 +2586,7 @@ class Main_Application(tk.Tk):
                             model_type = 'yolo'
 
                 except:
-                    print(traceback.format_exc())
+                    self.report_exception("Chọn model", sys.exc_info()[1])
 
             if vitri == 2:
                 try:
@@ -2807,7 +2707,7 @@ class Main_Application(tk.Tk):
                             model_type = 'yolo'
 
                 except:
-                    print(traceback.format_exc())
+                    self.report_exception("Chọn model", sys.exc_info()[1])
 
         return current_model, model_type
 
@@ -2870,7 +2770,8 @@ class Main_Application(tk.Tk):
             self.executor_save.submit(self.save_crop_all, cam, crop_image_224, vitri, point['POINT'])
             current_model, model_type = self.select_model(cam, vitri, point, models)
             if current_model is None:
-                print("KHONG CO MODEL CHO CAM-POINT", cam, point["POINT"])
+                self.log_event("ERROR", "MODEL_NOT_FOUND",
+                               f"CAM{cam} VT{vitri} điểm {point['POINT']} | Chưa gán model. Kiểm tra cấu hình.")
                 return None
 
             # ====================================
@@ -2915,7 +2816,8 @@ class Main_Application(tk.Tk):
                 return point, crop_image_224, _name, _prob, vitri, newbox, model_type
 
         except Exception as e:
-            print(f"Point {point['POINT']} error: {e}")
+            self.log_event("ERROR", "POINT_ERROR",
+                           f"CAM{cam} VT{vitri} điểm {point.get('POINT') if isinstance(point, dict) else '?'} | Lỗi kiểm tra: {e}")
             return None
 
     def process_image(self, frame, cam, vitri, toado, anhgoc, roi_large, cycle_id, *models):
@@ -3193,7 +3095,7 @@ class Main_Application(tk.Tk):
 
                         self.after(0, _show_startup_popup)
         except Exception as e:
-            print("UI loop error:", e)
+            self.report_exception("Cập nhật giao diện", e)
         self.after(20, self.ui_loop)
 
     def update_image(self, frame):
@@ -3284,9 +3186,9 @@ class Main_Application(tk.Tk):
             os.makedirs(save_path, exist_ok=True)
             timestamp = now.strftime("%H%M%S_%f")[:-3]
             filename = f"{self.databacode}_{timestamp}.jpg"
-            cv2.imwrite(os.path.join(save_path, filename), frame)
+            self.save_checked(os.path.join(save_path, filename), frame)
         except Exception as e:
-            print(f"Lỗi lưu ảnh camera {cam}: {e}")
+            self.report_exception("Lưu ảnh", e)
 
     def save_picture_ng(self, cam, frame, vitri):
         try:
@@ -3308,9 +3210,9 @@ class Main_Application(tk.Tk):
             save_path = os.path.join(base_path, self.save_date, self.shift, f"cam{cam}", f"vitri{vitri}")
             os.makedirs(save_path, exist_ok=True)
             timestamp = now.strftime("%H%M%S_%f")[:-3]
-            cv2.imwrite(os.path.join(save_path, f"{self.databacode}_{timestamp}.jpg"), frame)
+            self.save_checked(os.path.join(save_path, f"{self.databacode}_{timestamp}.jpg"), frame)
         except Exception as e:
-            print(f"Lỗi lưu ảnh NG camera {cam}: {e}")
+            self.report_exception("Lưu ảnh", e)
 
     def save_crop_ng(self, cam, frame, vitri, point, _name, _prop):
         try:
@@ -3326,9 +3228,9 @@ class Main_Application(tk.Tk):
             save_path = os.path.join(base_path, save_date, shift, f"cam{cam}", f"vitri{vitri}", f"D{point}")
             os.makedirs(save_path, exist_ok=True)
             timestamp = now.strftime("%H%M%S_%f")[:-3]
-            cv2.imwrite(os.path.join(save_path, f"{self.databacode}_{timestamp}_{_name}_{_prop}.png"), frame)
+            self.save_checked(os.path.join(save_path, f"{self.databacode}_{timestamp}_{_name}_{_prop}.png"), frame)
         except Exception as e:
-            print(f"Lỗi save_crop_ng camera {cam}: {e}")
+            self.report_exception("Lưu ảnh điểm kiểm tra", e)
 
     def save_crop_all(self, cam, frame, vitri, point):
         try:
@@ -3344,9 +3246,9 @@ class Main_Application(tk.Tk):
             save_path = os.path.join(base_path, save_date, shift, f"cam{cam}", f"vitri{vitri}", f"D{point}")
             os.makedirs(save_path, exist_ok=True)
             timestamp = now.strftime("%H%M%S_%f")[:-3]
-            cv2.imwrite(os.path.join(save_path, f"{self.databacode}_{timestamp}.png"), frame)
+            self.save_checked(os.path.join(save_path, f"{self.databacode}_{timestamp}.png"), frame)
         except Exception as e:
-            print(f"Lỗi save_crop_all camera {cam}: {e}")
+            self.report_exception("Lưu ảnh điểm kiểm tra", e)
 
     def demtime(self):
         def update_timer():
@@ -3381,7 +3283,7 @@ class Main_Application(tk.Tk):
         try:
             self.thuchien()
         except:
-            print(traceback.format_exc())
+            self.report_exception("Xử lý dữ liệu", sys.exc_info()[1])
 
     def kiemtra_VT1(self):
         try:
@@ -3391,7 +3293,7 @@ class Main_Application(tk.Tk):
             else:
                 print(' chua chup xong VT1')
         except Exception:
-            print(traceback.format_exc())
+            self.report_exception("Xử lý dữ liệu", sys.exc_info()[1])
 
     def kiemtra_VT2(self):
         try:
@@ -3401,7 +3303,7 @@ class Main_Application(tk.Tk):
             else:
                 print(' chua chup xong VT1 2 ')
         except Exception:
-            print(traceback.format_exc())
+            self.report_exception("Xử lý dữ liệu", sys.exc_info()[1])
 
     def guibangduocVT1(self):
         print('guibangduocVT1')
@@ -3413,7 +3315,7 @@ class Main_Application(tk.Tk):
                 timeout_logged = True
                 self.log_event(
                     "ERROR", "SERIAL_VT1_ACK_TIMEOUT",
-                    "Da gui VT1_READY nhung khong nhan ACK 0x01 sau 5 giay"
+                    "Đã gửi VT1_READY nhưng không nhận xác nhận 0x01 sau 5 giây"
                 )
             time.sleep(0.5)
 
@@ -3438,7 +3340,7 @@ class Main_Application(tk.Tk):
 
     def read_serial(self):
         print('cho cum vao an start')
-        while True:
+        while not self.closing:
             try:
                 data = self._serial_read_safe(1)
                 if self.PM:
@@ -3490,7 +3392,7 @@ class Main_Application(tk.Tk):
                         self.gui_kq = False
 
             except:
-                print(traceback.format_exc())
+                self.report_exception("Nhận lệnh COM", sys.exc_info()[1])
 
     def doimau(self):
         self.widget_buttom._clear_cam_button_highlight()
@@ -3519,7 +3421,7 @@ class Main_Application(tk.Tk):
             listener.listen(5)
             print(f"📡 PC3 chờ START_CYCLE tại port {self.listen_port}...")
         except Exception as exc:
-            self.log_event("ERROR", "PC1_COMMAND_LISTENER_BIND_FAILED", f"Khong mo duoc TCP {self.listen_port} de nhan lenh PC1: {exc}")
+            self.log_event("ERROR", "PC1_COMMAND_LISTENER_BIND_FAILED", f"Không mở được cổng {self.listen_port} để nhận lệnh từ PC1: {exc}")
             return
 
         while True:
@@ -3553,10 +3455,10 @@ class Main_Application(tk.Tk):
                     cycle_id = f"LEGACY-PC3-{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
 
                 if not barcode:
-                    print(f"⚠ PC3: START_CYCLE thiếu barcode, bỏ qua")
+                    self.log_event("ERROR", "START_INVALID", "Bỏ qua lệnh kiểm tra vì thiếu barcode.")
                     continue
                 if not cycle_id:
-                    print(f"⚠ PC3: START_CYCLE thiếu cycle_id, bỏ qua")
+                    self.log_event("ERROR", "START_INVALID", "Bỏ qua lệnh kiểm tra vì thiếu cycle_id.")
                     continue
 
                 # Neu handshake serial cycle truoc con treo, dung cac sender cu de tranh byte cu/moi chen nhau.
@@ -3569,6 +3471,8 @@ class Main_Application(tk.Tk):
                     self.guithVT1 = False
                     self.guithVT2 = False
 
+                if not self.begin_inspection():
+                    return
                 self.current_cycle_id = cycle_id
                 self.databacode = barcode
                 with self.image_send_lock:
@@ -3581,8 +3485,8 @@ class Main_Application(tk.Tk):
                 threading.Thread(target=self.demtime, daemon=True).start()
                 self.executor_control.submit(self.bat_dau)
             except Exception as exc:
-                self.log_event("ERROR", "PC1_COMMAND_RECEIVE_ERROR", f"PC3 loi nhan/xu ly lenh tu PC1: {exc}")
-                print(traceback.format_exc())
+                self.log_event("ERROR", "PC1_COMMAND_RECEIVE_ERROR", f"PC3 lỗi nhận hoặc xử lý lệnh từ PC1: {exc}")
+                self.report_exception("Xử lý dữ liệu", sys.exc_info()[1])
             finally:
                 conn.close()
 
@@ -3609,10 +3513,8 @@ class Main_Application(tk.Tk):
         return "break"
 
 
-app_ui = Main_Application()
 if __name__ == '__main__':
-    heartbeat_thread = threading.Thread(target=app_ui.master_heartbeat_loop, daemon=True)
-    heartbeat_thread.start()
+    app_ui = Main_Application()
 
     thread_nhan = threading.Thread(target=app_ui.read_serial, daemon=True)
     thread_nhan.start()
@@ -3624,3 +3526,4 @@ if __name__ == '__main__':
 
     app_ui.protocol("WM_DELETE_WINDOW", app_ui.on_closing)
     app_ui.mainloop()
+    app_ui.restart_if_requested()

@@ -8,7 +8,7 @@ import os
 import time
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
-from driver_effnet import BASE_DIR, OnnxClassifier, OpenVinoClassifier
+from pathlib import Path
 import json
 import numpy as np
 from PIL import Image, ImageTk
@@ -21,6 +21,62 @@ from threading import Thread
 from datetime import datetime, time as dt_time
 import os
 import shutil
+
+BASE_DIR = Path(__file__).resolve().parent
+
+
+class EffNetClassifier:
+    def __init__(self, metadata, dtype):
+        self.names = json.loads(metadata["classes"])
+        self.size = int(metadata["img_size"])
+        self.mean = np.array(json.loads(metadata["mean"]), dtype=np.float32)
+        self.std = np.array(json.loads(metadata["std"]), dtype=np.float32)
+        if not isinstance(self.names, list) or len(self.names) < 2 or not all(
+            isinstance(name, str) and name.strip() for name in self.names
+        ):
+            raise ValueError("Danh sách nhãn không hợp lệ")
+        if len(set(self.names)) != len(self.names) or self.size <= 0:
+            raise ValueError("Nhãn trùng hoặc kích thước ảnh không hợp lệ")
+        for values in (self.mean, self.std):
+            if values.shape != (3,) or not np.isfinite(values).all():
+                raise ValueError("mean/std phải có ba số hữu hạn")
+        if np.any(self.std <= 0) or "softmax" not in metadata["output"]:
+            raise ValueError("Model cần std dương và đầu ra softmax theo định dạng Regi")
+        self.dtype = dtype
+
+    def classify(self, crop):
+        if crop.dtype != np.uint8 or crop.ndim != 3 or crop.shape[2] != 3 or not crop.size:
+            raise ValueError("Cần ảnh BGR uint8 hợp lệ")
+        rgb = Image.fromarray(crop[:, :, ::-1])
+        resized = rgb.resize((self.size, self.size), Image.Resampling.BILINEAR)
+        x = (np.asarray(resized, dtype=np.float32) / 255.0 - self.mean) / self.std
+        tensor = np.ascontiguousarray(x.transpose(2, 0, 1)[None], dtype=self.dtype)
+        probs = self.infer(tensor).astype(np.float32)
+        if (probs.shape != (1, len(self.names)) or not np.isfinite(probs).all()
+                or np.any(probs < 0) or np.any(probs > 1)
+                or not np.isclose(probs.sum(), 1, atol=1e-3)):
+            raise ValueError("Đầu ra không khớp với xác suất các nhãn")
+        idx = int(probs.argmax())
+        return self.names[idx], round(float(probs[0, idx]), 4)
+
+
+class OnnxClassifier(EffNetClassifier):
+    def __init__(self, path):
+        import onnxruntime as ort
+
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        self.session = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+        inp, = self.session.get_inputs()
+        self.input_name = inp.name
+        self.output_name, = [out.name for out in self.session.get_outputs()]
+        dtype = {"tensor(float)": np.float32, "tensor(float16)": np.float16}[inp.type]
+        super().__init__(self.session.get_modelmeta().custom_metadata_map, dtype)
+
+    def infer(self, tensor):
+        return self.session.run([self.output_name], {self.input_name: tensor})[0]
+
+
 # Mỗi nhóm chứa các POINT dùng chung một model EffNet (chỉ số từ 0).
 POINT_GROUPS = {
     0: (None,),
@@ -321,8 +377,7 @@ class Buttom_frame(tk.Frame):
 
 
 class Main_Application(tk.Tk):
-    def __init__(self, backend="onnx"):
-        self.backend = backend
+    def __init__(self):
         super().__init__()
         # self.start = time.time()
         self.title("Giao Dien Unit 2024")
@@ -708,17 +763,9 @@ class Main_Application(tk.Tk):
             raise ValueError("Thiếu điểm kiểm tra vạch mực")
         paths["model_vachmuc"] = "vachdau2"
 
-        if self.backend == "openvino":
-            import openvino as ov
-            core = ov.Core()
-
         for attr, stem in paths.items():
-            if self.backend == "openvino":
-                path = BASE_DIR / "openvino_effnet" / stem / "model.xml"
-                model = OpenVinoClassifier(path, core)
-            else:
-                path = BASE_DIR / "onnx" / f"{stem}.onnx"
-                model = OnnxClassifier(path)
+            path = BASE_DIR / "onnx" / f"{stem}.onnx"
+            model = OnnxClassifier(path)
             if attr == "model_vachmuc" and not any("NGg" in name for name in model.names):
                 raise ValueError(f"{path}: thiếu nhãn NGg của model vạch mực")
             model.classify(np.zeros((model.size, model.size, 3), dtype=np.uint8))
@@ -1446,9 +1493,9 @@ class Main_Application(tk.Tk):
                 print(f'{duong_dan_file}_chua du ngay con {timedelta(14) - ngayconlai}')
 
 
-def run(backend="onnx"):
+def run():
     global app_ui
-    app_ui = Main_Application(backend)
+    app_ui = Main_Application()
     thread_nhan = threading.Thread(target=app_ui.read_serial)
     thread_nhan.start()
     app_ui.widget_result_check.listNGbox.bind('<<ListboxSelect>>', app_ui.show_image_click_list)

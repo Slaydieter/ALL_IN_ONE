@@ -737,7 +737,6 @@ class Main_Application(tk.Tk):
                 'toado_c4': r"point_config/cam4vt1.txt",
                 'toado_c5': r"point_config/cam5vt1.txt",
                 'toado_c6': r"point_config/cam6vt1.txt",
-                'toado_vemuc': r"point_config/cam3vt2.txt",
             }
 
             with ThreadPoolExecutor(max_workers=12) as executor:
@@ -762,9 +761,16 @@ class Main_Application(tk.Tk):
                 model_index(cam, point["POINT"])
             for index in range(len(groups)):
                 paths[f"model_c{cam}_d{index}"] = f"cam{cam}_{index}"
-        if not self.toado_vemuc:
-            raise ValueError("Thiếu điểm kiểm tra vạch mực")
-        paths["model_vachmuc"] = "vachdau2"
+        self.model_vachmuc = None
+        self.toado_vemuc = []
+        ink_dir = BASE_DIR / "openvino_effnet" / "vachdau2"
+        if any(p.exists() for p in (ink_dir / "model.xml", ink_dir / "model.bin")):
+            self.toado_vemuc = self.load_coordinates("point_config/cam3vt2.txt")
+            if not self.toado_vemuc:
+                raise ValueError("Thiếu điểm kiểm tra vạch mực")
+            paths["model_vachmuc"] = "vachdau2"
+        else:
+            print("Bỏ qua kiểm tra vạch mực: không có model vachdau2.")
 
         import openvino as ov
 
@@ -1445,7 +1451,10 @@ class Main_Application(tk.Tk):
                     else:
                         self.thuchien()
 
-                if data == b"\x06":  # th check muc
+                if data == b"\x06":  # Kiểm tra vạch mực
+                    if self.model_vachmuc is None:
+                        print("Bỏ qua lệnh PLC 0x06: kiểm tra vạch mực đã tắt.")
+                        continue
                     print(f"data={data}")
                     self.ser.write(b"\x38")
                     data = 0

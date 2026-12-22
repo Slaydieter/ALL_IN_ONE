@@ -463,35 +463,34 @@ _PC_VIEW_BTN_STYLE = {
 
 class RemotePCViewFrame(tk.Frame):
     """Các nút camera của PC2/PC3 hiển thị trên màn hình PC1."""
+    # Mỗi nút lưu (camera, vị trí chụp). Hàng hiển thị theo bố cục máy con.
     LAYOUTS = {
-        "PC2": ([12, 13, 14, 15, 16, 17, 18], [14, 15, 17, 18, 19]),
-        "PC3": ([21, 22, 23], [8, 9, 10, 11, 20, 21, 22, 23]),
+        "PC2": (
+            [(12, 1), (13, 1), (14, 1), (15, 1), (16, 1), (17, 1), (18, 1)],
+            [(14, 2), (15, 2), (17, 2), (18, 2), (19, 2), (26, 1)],
+        ),
+        "PC3": (
+            [(21, 1), (22, 1), (23, 1), (25, 2)],
+            [(8, 2), (9, 2), (10, 2), (11, 2), (20, 2), (21, 2), (22, 2), (23, 2)],
+        ),
     }
 
     def __init__(self, parent, app, pc_id):
         super().__init__(parent, bd=5, relief="groove")
         self.app = app
         self.pc_id = pc_id
-        vt1_cams, vt2_cams = self.LAYOUTS[pc_id]
-        columns = max(len(vt1_cams), len(vt2_cams), 1)
-        for i in range(columns):
-            self.columnconfigure(i, minsize=10, weight=1)
-        self.rowconfigure(0, minsize=10, weight=1)
-        self.rowconfigure(1, minsize=10, weight=1)
-        for col, cam in enumerate(vt1_cams):
-            btn = tk.Button(
-                self, text=f"CAM{cam}_VT1",
-                command=lambda c=cam: self.app.show_pc_cam_image(self.pc_id, c, 1),
-                **_PC_VIEW_BTN_STYLE
-            )
-            btn.grid(column=col, row=0, sticky=tk.NSEW, padx=2, pady=2)
-        for col, cam in enumerate(vt2_cams):
-            btn = tk.Button(
-                self, text=f"CAM{cam}_VT2",
-                command=lambda c=cam: self.app.show_pc_cam_image(self.pc_id, c, 2),
-                **_PC_VIEW_BTN_STYLE
-            )
-            btn.grid(column=col, row=1, sticky=tk.NSEW, padx=2, pady=2)
+        rows = self.LAYOUTS[pc_id]
+        for col in range(max(map(len, rows))):
+            self.columnconfigure(col, minsize=10, weight=1)
+        for row, cameras in enumerate(rows):
+            self.rowconfigure(row, minsize=10, weight=1)
+            for col, (cam, vitri) in enumerate(cameras):
+                btn = tk.Button(
+                    self, text=f"CAM{cam}_VT{vitri}",
+                    command=lambda c=cam, vt=vitri: self.app.show_pc_cam_image(self.pc_id, c, vt),
+                    **_PC_VIEW_BTN_STYLE
+                )
+                btn.grid(column=col, row=row, sticky=tk.NSEW, padx=2, pady=2)
 
 
 # Dùng được cả khi chép cell2_runtime.py cạnh file PC và khi chạy trong repo.
@@ -3437,7 +3436,7 @@ class Main_Application(CellRuntime, tk.Tk):
             frame = self.latest_proc_frames.get(pc_id, {}).get((cam, vitri))
         if frame is None:
             self.widget_result_check.label_image_1.configure(
-                image='', text=f"{pc_id} CAM{cam} VT{vitri}\\nChưa có ảnh",
+                image='', text=f"{pc_id} CAM{cam} VT{vitri}\nChưa có ảnh",
                 font=("Arial", 26), fg='gray'
             )
             self.last_display_mode = "text"

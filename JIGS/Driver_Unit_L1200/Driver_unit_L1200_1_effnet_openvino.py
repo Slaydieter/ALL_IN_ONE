@@ -10,6 +10,7 @@ from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import openvino as ov
+import sys
 import json
 import numpy as np
 from PIL import Image, ImageTk
@@ -395,7 +396,11 @@ class Main_Application(tk.Tk):
         self.start = False
         self.load_camera_from_ipconfig()
         self.init_all_cameras()
-        self.Init_load_all_models()
+        self.lifecycle = threading.Lock()
+        self.closing = self.restart_requested = self.reloading = False
+        self.starting_cycle = False
+        self.cycle_job = self.ink_job = None
+        vars(self).update(self.prepare_models())
         self.Init_load_toado()
         self.lable_ng = None
         self.qty_ok = 0
@@ -431,6 +436,12 @@ class Main_Application(tk.Tk):
         self.pointcheck = 0
         self.total_points=79
         self.executor = ThreadPoolExecutor(max_workers=10)
+        bar = tk.Menu(self)
+        self.reload_menu = tk.Menu(bar, tearoff=False)
+        self.reload_menu.add_command(label="Reload model", command=self.reload_models)
+        self.reload_menu.add_command(label="Reload chương trình", command=self.reload_program)
+        bar.add_cascade(label="Reload", menu=self.reload_menu)
+        self.configure(menu=bar)
         self.after(20, self.ui_loop)
         self.Init_orb()
         self.Init_load_orb()
@@ -692,8 +703,6 @@ class Main_Application(tk.Tk):
                 'toado_c6': r"point_config/cam6vt1.txt",
             }
 
-            if self.model_vachmuc is not None:
-                toado_paths["toado_vemuc"] = "point_config/vachdau.txt"
 
             with ThreadPoolExecutor(max_workers=12) as executor:
                 futures = {key: executor.submit(self.load_coordinates, path) for key, path in toado_paths.items()}
@@ -707,7 +716,7 @@ class Main_Application(tk.Tk):
         except Exception as exc:
             raise RuntimeError("Không đọc được cấu hình điểm kiểm tra") from exc
 
-    def Init_load_all_models(self):
+    def prepare_models(self):
         model_paths = {
             'model_c0_d0': "cam0_0",
 
@@ -740,11 +749,13 @@ class Main_Application(tk.Tk):
 
         }
 
+        bundle = {"toado_vemuc": []}
         core = ov.Core()
+        core.set_property({"ENABLE_MMAP": False})
         for attr, stem in model_paths.items():
             folder = BASE_DIR / "openvino_effnet" / stem
             if attr == "model_vachmuc" and not folder.exists():
-                self.model_vachmuc = None
+                bundle[attr] = None
                 continue
             path = folder / "model.xml"
             try:
@@ -754,7 +765,67 @@ class Main_Application(tk.Tk):
                     raise ValueError("Thiếu nhãn NGg cho vạch mực")
             except Exception as exc:
                 raise RuntimeError(f"Không nạp được {path}: {exc}") from exc
-            setattr(self, attr, model)
+            bundle[attr] = model
+        if bundle["model_vachmuc"] is not None:
+            bundle["toado_vemuc"] = self.load_coordinates("point_config/vachdau.txt")
+            if not bundle["toado_vemuc"]:
+                raise ValueError("Thiếu điểm kiểm tra vạch mực")
+        return bundle
+
+    def busy(self):
+        return (self.starting_cycle or self.gui_kq or self.gui_kq_vemuc or
+                any(job is not None and not job.done() for job in (self.cycle_job, self.ink_job)))
+
+    def reload_models(self):
+        if self.reloading or self.closing:
+            return
+        self.reloading = True
+        self.reload_menu.entryconfigure(0, state="disabled", label="Đang nạp model…")
+        self.reload_menu.entryconfigure(1, state="disabled")
+        future = self.executor.submit(self.prepare_models)
+
+        def finish():
+            if self.closing:
+                return
+            if not future.done():
+                self.after(200, finish)
+                return
+            try:
+                bundle = future.result()
+                with self.lifecycle:
+                    if self.busy():
+                        self.after(200, finish)
+                        return
+                    vars(self).update(bundle)
+            except Exception as exc:
+                messagebox.showerror("Giữ model cũ", str(exc), parent=self)
+            else:
+                messagebox.showinfo("Reload model", "Đã nạp lại bộ model.", parent=self)
+            self.reloading = False
+            self.reload_menu.entryconfigure(0, state="normal", label="Reload model")
+            self.reload_menu.entryconfigure(1, state="normal")
+        self.after(200, finish)
+
+    def reload_program(self):
+        if self.reloading or self.closing:
+            return
+        if self.busy():
+            messagebox.showwarning("Reload", "Hãy đợi hết chu kỳ và xác nhận PLC.", parent=self)
+            return
+        if not messagebox.askyesno("Reload chương trình", "Khởi động lại và kết nối lại camera, COM?", parent=self):
+            return
+        try:
+            compile(Path(__file__).read_bytes(), __file__, "exec")
+        except (OSError, ValueError, SyntaxError) as exc:
+            messagebox.showerror("Lỗi mã nguồn", str(exc), parent=self)
+            return
+        with self.lifecycle:
+            if not self.busy():
+                self.closing = self.restart_requested = True
+        if self.restart_requested:
+            self.on_closing()
+        else:
+            messagebox.showwarning("Reload", "Trạm vừa nhận lệnh PLC.", parent=self)
 
     def Init_camera(self, cam_index):
         print(cam_index)
@@ -800,7 +871,7 @@ class Main_Application(tk.Tk):
 
             self.lable_ng.clear()
             self.process_futures.clear()
-            self.executor.submit(self.process_camera_1)
+            self.cycle_job = self.executor.submit(self.process_camera_1)
             self.dem=0
             dem_time = threading.Thread(target=self.demtime)
             dem_time.start()
@@ -875,6 +946,8 @@ class Main_Application(tk.Tk):
             print("queue size before wait:", self.queue_xl_anh.qsize())
 
             while self.queue_xl_anh.qsize() < 7:
+                if self.closing:
+                    return
                 time.sleep(0.001)
 
             print("queue ready")
@@ -1418,7 +1491,9 @@ class Main_Application(tk.Tk):
         except:
             pass
 
-        self.gui_kq = False  # dừng gửi serial
+        self.closing = True
+        self.gui_kq = self.gui_kq_vemuc = False
+        self.ser.close()
 
 
         for cap in [self.cap0, self.cap1, self.cap2, self.cap3,
@@ -1490,9 +1565,11 @@ class Main_Application(tk.Tk):
 
     def read_serial(self):
         print('cho cum vao an start')
-        while True:
+        while not self.closing:
             try:
                 data = self.ser.read(1)
+                if self.closing:
+                    break
                 if data == b'\x01':  # kiem tra ket noi
                     print(f'data={data}')
                     data = 0
@@ -1505,26 +1582,36 @@ class Main_Application(tk.Tk):
                     print(f'data={data}')
                     data = 0
                     print(f'data={data}')
-                    if self.lanan == 0:
-                        self.lanan = 1
-                        self.check_all_camera()
-
-                    else:
-                        self.thuchien()
+                    with self.lifecycle:
+                        if self.closing or self.gui_kq or (self.cycle_job and not self.cycle_job.done()):
+                            continue
+                        self.starting_cycle = True
+                    try:
+                        if self.lanan == 0:
+                            self.lanan = 1
+                            self.check_all_camera()
+                        else:
+                            self.thuchien()
+                    finally:
+                        with self.lifecycle:
+                            self.starting_cycle = False
 
                 if data == b"\x06":  # th check muc
-                    if self.model_vachmuc is None:
-                        print("Bỏ qua lệnh kiểm tra vạch mực: chưa cấu hình model")
-                        continue
-                    print(f"data={data}")
-                    self.ser.write(b"\x38")
-                    data = 0
-                    self.executor.submit(
-                        self.capture_and_process_vemuc,
-                        self.cam_map['cam3'],
-                        self.toado_vemuc,
-                        self.model_vachmuc,
-                    )
+                    with self.lifecycle:
+                        if self.closing or self.gui_kq_vemuc or (self.ink_job and not self.ink_job.done()):
+                            continue
+                        if self.model_vachmuc is None:
+                            print("Bỏ qua lệnh kiểm tra vạch mực: chưa cấu hình model")
+                            continue
+                        print(f"data={data}")
+                        self.ser.write(b"\x38")
+                        data = 0
+                        self.ink_job = self.executor.submit(
+                            self.capture_and_process_vemuc,
+                            self.cam_map['cam3'],
+                            self.toado_vemuc,
+                            self.model_vachmuc,
+                        )
 
                 if self.gui_kq:
                     if data == b'\x05':
@@ -1576,3 +1663,5 @@ if __name__ == '__main__':
     app_ui.widget_result_check.listNGbox.bind('<<ListboxSelect>>', app_ui.show_image_click_list)
     app_ui.protocol("WM_DELETE_WINDOW", app_ui.on_closing)
     app_ui.mainloop()
+    if app_ui.restart_requested:
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]])

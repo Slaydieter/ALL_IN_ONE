@@ -396,12 +396,10 @@ class Main_Application(tk.Tk):
             "cam5": "PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(2)#USBMI(0)",  # 0
             "cam6": "PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(9)#USBMI(0)",  #
             "cam7": "PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(10)#USBMI(0)",  #
-            "cam8": "PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(5)#USB(1)#USB(5)#USBMI(0)",  #
         }
         self.map_cam()
         self.init_all_cameras()
         self.closing = self.reloading = self.restart_requested = False
-        self.ink_job = None
         vars(self).update(self.prepare_models())
         self.load_orb()
         self.Init_load_toado()
@@ -413,7 +411,6 @@ class Main_Application(tk.Tk):
         self.lable_ng = []
         self.ng_points = []  # Danh sách điểm lỗi (nếu có)
         self.gui_kq = False
-        self.gui_kq_cam8 = False
         self.cam_ng_set = set()
         self.ser = serial.Serial(port='COM3', baudrate=9600)
         self.xoafile()
@@ -490,7 +487,6 @@ class Main_Application(tk.Tk):
     #             self.cam5 = int(lines[5].strip().split(':')[1])
     #             self.cam6 = int(lines[6].strip().split(':')[1])
     #             self.cam7 = int(lines[7].strip().split(':')[1])
-    #             self.cam8 = int(lines[8].strip().split(':')[1])
     #
     #             print(
     #                 f'{self.cam0},{self.cam1},{self.cam2},{self.cam3},{self.cam4},{self.cam5},{self.cam6},{self.cam7}')
@@ -544,9 +540,8 @@ class Main_Application(tk.Tk):
         self.cam5 = resolved.get("cam5", -1)
         self.cam6 = resolved.get("cam6", -1)
         self.cam7 = resolved.get("cam7", -1)
-        self.cam8 = resolved.get("cam8", -1)
         print(
-            f'{self.cam0},{self.cam1},{self.cam2},{self.cam3},{self.cam4},{self.cam5},{self.cam6},{self.cam7},{self.cam8}')
+            f'{self.cam0},{self.cam1},{self.cam2},{self.cam3},{self.cam4},{self.cam5},{self.cam6},{self.cam7}')
 
     ############################## end_PM ##########################################
 
@@ -566,7 +561,6 @@ class Main_Application(tk.Tk):
                 self.toado_c5_sim = executor.submit(self.load_toado, 'point_config/cam5.txt').result()
                 self.toado_c6_sim = executor.submit(self.load_toado, 'point_config/cam6.txt').result()
                 self.toado_c7_sim = executor.submit(self.load_toado, 'point_config/cam7.txt').result()
-                self.toado_c8_sim = executor.submit(self.load_toado, 'point_config/cam8.txt').result()  # check muc
 
         except:
             print(traceback.format_exc())
@@ -602,7 +596,6 @@ class Main_Application(tk.Tk):
             "model_c6_d4_sim": "cam6_5",
             "model_c6_d5_sim": "cam6_6",
             "model_c7_d0_sim": "cam7_0106",
-            "model_c8_sim": "cam8_1406",
         }
         core = ov.Core()
         core.set_property({"ENABLE_MMAP": False})
@@ -613,8 +606,6 @@ class Main_Application(tk.Tk):
             try:
                 model = OpenVinoClassifier(path, core)
                 model.classify(np.zeros((model.size, model.size, 3), np.uint8))
-                if attr == "model_c8_sim" and not any("NG1" in n for n in model.names):
-                    raise ValueError("CAM8 thiếu nhãn NG1")
             except Exception as exc:
                 print(f"[LOAD ERROR] {path}: {exc}", flush=True)
                 raise RuntimeError(f"{path}: {exc}") from exc
@@ -627,7 +618,7 @@ class Main_Application(tk.Tk):
         config = folder / "zones.json"
         zones = json.loads(config.read_text(encoding="utf-8")) if config.exists() else {}
         self.orb_refs = {}
-        for cam in range(9):
+        for cam in range(8):
             path = folder / f"cam{cam}.jpg"
             ref = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
             if ref is None:
@@ -675,7 +666,7 @@ class Main_Application(tk.Tk):
         return dict(point, X=max(0, min(x, shape[1]-size)), Y=max(0, min(y, shape[0]-size)))
 
     def busy(self):
-        return self.start or self.stop or self.gui_kq or self.gui_kq_cam8 or (self.ink_job is not None and not self.ink_job.done())
+        return self.start or self.stop or self.gui_kq
 
     def reload_models(self):
         if self.reloading or self.closing:
@@ -739,8 +730,8 @@ class Main_Application(tk.Tk):
             print(f' mở cam {cam_index} NG')
 
     def init_all_cameras(self):
-        with ThreadPoolExecutor(max_workers=9) as executor:  # Đảm bảo số worker đúng
-            self.cap0, self.cap1, self.cap2, self.cap3, self.cap4, self.cap5, self.cap6, self.cap7, self.cap8 = executor.map(
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            self.cap0, self.cap1, self.cap2, self.cap3, self.cap4, self.cap5, self.cap6, self.cap7 = executor.map(
                 self.Init_camera,
                 [self.cam0,
                  self.cam1,
@@ -749,8 +740,7 @@ class Main_Application(tk.Tk):
                  self.cam4,
                  self.cam5,
                  self.cam6,
-                 self.cam7,
-                 self.cam8])
+                 self.cam7])
 
     def kiemtra_xoafile(self, duongdan):
         danh_sach_file = os.listdir(duongdan)
@@ -867,59 +857,6 @@ class Main_Application(tk.Tk):
 
         except:
             print(traceback.format_exc())
-
-    def capture_and_process_cam8(self, cap, toado, model):
-        print(f'capture_and_process_cam8')
-        try:
-            ret, _ = cap.read()
-            if ret:
-                ret, frame = cap.read()
-                offsets = self.orb_offsets(8, frame)
-                for configured in toado:
-                    point = self.align_point(configured, offsets, frame.shape)
-                    crop_image = frame[point["Y"]:point["Y"] + point["SIZE"], point["X"]:point["X"] + point["SIZE"]]
-                    _name, _prob = model.classify(crop_image)
-                    if 'NG1' in _name:
-                        cv2.rectangle(frame, (point['X'], point['Y']),
-                                      (point['X'] + point['SIZE'], point['Y'] + point['SIZE']),
-                                      (0, 0, 255), 5)
-                        text = f"D_{point['POINT']}"
-                        cv2.putText(frame, text, (point['X'], point['Y']),
-                                    cv2.FONT_HERSHEY_COMPLEX, 1, (0, 255, 0), 1, cv2.LINE_AA)
-                        cao = self.widget_result_check.label_image_1.winfo_height()
-                        rong = self.widget_result_check.label_image_1.winfo_width()
-                        # Resize ảnh theo kích thước widget
-                        resized_image = cv2.resize(frame, (rong, cao), interpolation=cv2.INTER_AREA)
-                        self.update_image(resized_image)
-                        self.gui_kq_cam8 = True
-                        self.executor.submit(self.guikqng_cam8)
-                        messagebox.showerror("WARRING!!", "Bút Hết Mực\n\nHãy Thay Bút!!!")
-                        return
-
-                    else:
-                        cv2.rectangle(frame, (point['X'], point['Y']),
-                                      (point['X'] + point['SIZE'], point['Y'] + point['SIZE']),
-                                      (0, 255, 0), 5)
-                        text = f"D_{point['POINT']}"
-                        cv2.putText(frame, text, (point['X'], point['Y']),
-                                    cv2.FONT_HERSHEY_COMPLEX, 1, (0, 255, 0), 1, cv2.LINE_AA)
-                        cao = self.widget_result_check.label_image_1.winfo_height()
-                        rong = self.widget_result_check.label_image_1.winfo_width()
-                        # Resize ảnh theo kích thước widget
-                        resized_image = cv2.resize(frame, (rong, cao), interpolation=cv2.INTER_AREA)
-                        self.update_image(resized_image)
-                        self.gui_kq_cam8 = True
-                        self.executor.submit(self.guikqok_cam8)
-                        return
-
-            else:
-                print(f'khong doc dươc cam 8')
-                messagebox.showinfo("Cảnh Báo !!", f"Cam 8 NG")
-
-        except Exception:
-            print(traceback.format_exc())
-            self.gui_kq_cam8 = True
-            self.executor.submit(self.guikqng_cam8)
 
     def save_crop_ng(self, cam, frame, point):
 
@@ -1366,18 +1303,6 @@ class Main_Application(tk.Tk):
             print('send 0x39')
             time.sleep(0.3)
 
-    def guikqok_cam8(self):
-        while self.gui_kq_cam8:
-            self.ser.write(b'\x35')
-            print('send 0x355555555555')
-            time.sleep(0.3)
-
-    def guikqng_cam8(self):
-        while self.gui_kq_cam8:
-            self.ser.write(b'\x36')
-            print('send 0x366666666666666')
-            time.sleep(0.3)
-
     def update_image(self, frame):
         # Chuyển ảnh từ BGR (OpenCV) sang RGB (Tkinter)
         image = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -1428,7 +1353,7 @@ class Main_Application(tk.Tk):
 
     def on_closing(self):
         self.closing = True
-        self.gui_kq = self.gui_kq_cam8 = self.stop = False
+        self.gui_kq = self.stop = False
         self.ser.close()
         if self.cap0 is not None:
             self.cap0.release()
@@ -1446,8 +1371,6 @@ class Main_Application(tk.Tk):
             self.cap6.release()
         if self.cap7 is not None:
             self.cap7.release()
-        if self.cap8 is not None:
-            self.cap8.release()
         self.save_total_check()
         print('close all cam')
         self.executor.shutdown(wait=False)
@@ -1533,12 +1456,6 @@ class Main_Application(tk.Tk):
 
             time.sleep(60)  # Kiểm tra mỗi 60 giây
 
-    def start_ink_check(self):
-        if self.closing or self.gui_kq_cam8 or (self.ink_job and not self.ink_job.done()):
-            return
-        self.ink_job = self.executor.submit(self.capture_and_process_cam8, self.cap8,
-                                            self.toado_c8_sim, self.model_c8_sim)
-
     def read_serial(self):
         print('cho cum vao an start')
         while not self.closing:
@@ -1559,17 +1476,6 @@ class Main_Application(tk.Tk):
                         data = 0
                         self.gui_kq = False
                         print('100000000000000000000000000000000000000000')
-
-                if self.gui_kq_cam8:
-                    if data == b'\x07':
-                        data = 0
-                        self.gui_kq_cam8 = False
-                        print('111111111111111111111111111111111111111111')
-
-                if data == b'\x06':  # bat dau check muc
-                    print(f'data={data}')
-                    data = 0
-                    self.after(0, self.start_ink_check)
 
             except:
                 print(traceback.format_exc())

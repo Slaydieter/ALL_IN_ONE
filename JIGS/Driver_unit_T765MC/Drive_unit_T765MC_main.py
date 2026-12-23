@@ -8,7 +8,9 @@ import os
 import time
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
-from ultralytics import YOLO
+from pathlib import Path
+import sys
+import openvino as ov
 import json
 import numpy as np
 from PIL import Image, ImageTk
@@ -21,8 +23,62 @@ from threading import Thread
 from datetime import datetime, time as dt_time
 import os
 import shutil
-os.environ["OV_CACHE_DIR"] = "./ov_cache"
-os.environ["YOLO_VERBOSE"] = "False"
+BASE_DIR = Path(__file__).resolve().parent
+
+
+class EffNetClassifier:
+    def __init__(self, metadata, dtype):
+        self.names = json.loads(metadata["classes"])
+        self.size = int(metadata["img_size"])
+        self.mean = np.array(json.loads(metadata["mean"]), dtype=np.float32)
+        self.std = np.array(json.loads(metadata["std"]), dtype=np.float32)
+        if not isinstance(self.names, list) or len(self.names) < 2 or not all(
+            isinstance(name, str) and name.strip() for name in self.names
+        ):
+            raise ValueError("Danh sách nhãn không hợp lệ")
+        if len(set(self.names)) != len(self.names) or self.size <= 0:
+            raise ValueError("Nhãn trùng hoặc kích thước ảnh không hợp lệ")
+        for values in (self.mean, self.std):
+            if values.shape != (3,) or not np.isfinite(values).all():
+                raise ValueError("mean/std phải có ba số hữu hạn")
+        if np.any(self.std <= 0) or "softmax" not in metadata["output"]:
+            raise ValueError("Model cần std dương và đầu ra softmax theo định dạng Regi")
+        self.dtype = dtype
+
+    def classify(self, crop):
+        if crop.dtype != np.uint8 or crop.ndim != 3 or crop.shape[2] != 3 or not crop.size:
+            raise ValueError("Cần ảnh BGR uint8 hợp lệ")
+        rgb = Image.fromarray(crop[:, :, ::-1])
+        resized = rgb.resize((self.size, self.size), Image.Resampling.BILINEAR)
+        x = (np.asarray(resized, dtype=np.float32) / 255.0 - self.mean) / self.std
+        tensor = np.ascontiguousarray(x.transpose(2, 0, 1)[None], dtype=self.dtype)
+        probs = self.infer(tensor).astype(np.float32)
+        if (probs.shape != (1, len(self.names)) or not np.isfinite(probs).all()
+                or np.any(probs < 0) or np.any(probs > 1)
+                or not np.isclose(probs.sum(), 1, atol=1e-3)):
+            raise ValueError("Đầu ra không khớp với xác suất các nhãn")
+        idx = int(probs.argmax())
+        return self.names[idx], round(float(probs[0, idx]), 4)
+
+
+class OpenVinoClassifier(EffNetClassifier):
+    def __init__(self, path, core):
+        model = core.read_model(str(path))
+        metadata = json.loads(model.get_rt_info(["driver_effnet", "metadata"]).value)
+        inp, = model.inputs
+        dtype = inp.get_element_type().to_dtype()
+        if dtype not in (np.float32, np.float16) or len(model.outputs) != 1:
+            raise ValueError(f"Model IR không đúng kiểu đầu vào/đầu ra: {path}")
+        super().__init__(metadata, dtype)
+        self.compiled = core.compile_model(model, "CPU", {
+            "INFERENCE_NUM_THREADS": 1, "NUM_STREAMS": 1, "INFERENCE_PRECISION_HINT": "f32",
+        })
+        self.output = self.compiled.output(0)
+        self.lock = threading.Lock()
+
+    def infer(self, tensor):
+        with self.lock:
+            return self.compiled(tensor)[self.output]
 
 
 class ResultCheck(tk.Frame):
@@ -291,23 +347,10 @@ class Buttom_frame(tk.Frame):
 class Main_Application(tk.Tk):
     def __init__(self):
         super().__init__()
-        # self.start = time.time()
-        self.title("Jig check Driver Unit")
-        self.geometry('1200x900')
-        self.grid()
-        self.rowconfigure(0, minsize=100, weight=1)
-        self.rowconfigure(1, minsize=500, weight=1)
-        self.rowconfigure(2, minsize=100, weight=1)
-        self.columnconfigure(0, minsize=800, weight=1)
-        self.widget_station_infor = StationInfor(self)
-        self.widget_station_infor.grid(row=0, column=0, sticky=tk.N + tk.S + tk.E + tk.W)
-
-        self.widget_result_check = ResultCheck(self)
-        self.widget_result_check.grid(row=1, column=0, sticky=tk.N + tk.S + tk.E + tk.W)
-
-        self.widget_buttom = Buttom_frame(self)
-        self.widget_buttom.grid(row=2, column=0, sticky=tk.N + tk.S + tk.E + tk.W)
-
+        self.closing = False
+        self.reloading = False
+        self.restart_requested = False
+        self.build_ui()
         self.chup_vi_tri = 0
         self.so_cam_da_chup = 0
         self.camera_counter_lock = threading.Lock()
@@ -328,7 +371,6 @@ class Main_Application(tk.Tk):
         self.load_camera_from_ipconfig()
         self.init_all_cameras()
         self.Init_load_all_models()
-        self.warmup_all_models()
         self.Init_load_toado()
 
         # Vùng dò ORB theo ảnh gốc của từng camera, dạng (x, y, width, height).
@@ -445,53 +487,6 @@ class Main_Application(tk.Tk):
             self.qty_all, self.qty_ok, self.qty_ng = 0, 0, 0
             self.last_reset_date = datetime.now().date()
 
-    def warmup_yolo_openvino(self, model, imgsz=224, batch=1, n_runs=2):
-        """
-        Warm-up ĐÚNG cho YOLO OpenVINO
-        """
-        dummy = np.zeros(
-            (batch, imgsz, imgsz, 3),
-            dtype=np.uint8
-        )
-
-        for _ in range(n_runs):
-            model.predict(
-                source=dummy,
-                imgsz=imgsz,
-                batch=batch,
-                conf=0.01,
-                verbose=False
-            )
-
-    def warmup_all_models(self):
-        print("🔥 WARMUP ALL MODELS (OPENVINO SEQUENTIAL) START")
-
-        all_models = [
-            self.model_c0_d0_sim,self.model_c0_d1_sim, self.model_c0_d2_sim,
-            self.model_c1_d0_sim, self.model_c1_d1_sim,
-            self.model_c2_d0_sim, self.model_c2_d1_sim, self.model_c2_d2_sim,
-            self.model_c3_d0_sim, self.model_c3_d1_sim, self.model_c3_d2_sim, self.model_c3_d3_sim,self.model_c3_d4_sim, self.model_c3_d5_sim, self.model_c3_d6_sim, self.model_c3_d7_sim,
-            self.model_c4_d0_sim, self.model_c4_d1_sim, self.model_c4_d2_sim,
-            self.model_c5_d0_sim,
-            self.model_c6_d0_sim, self.model_c6_d1_sim, self.model_c6_d2_sim, self.model_c6_d3_sim,
-            self.model_c6_d4_sim, self.model_c6_d5_sim,
-            self.model_c7_d0_sim,
-        ]
-
-        all_models = [m for m in all_models if m is not None]
-
-        for i, model in enumerate(all_models):
-            print(f"⚙️ Warm-up model {i + 1}/{len(all_models)}")
-            self.warmup_yolo_openvino(
-                model,
-                imgsz=224,
-                batch=1,  # giống inference thật
-                n_runs=2
-            )
-
-        print("🔥 WARMUP ALL MODELS DONE")
-
-
     def save_total_check(self):
         data = {
             "total_check": self.qty_all,
@@ -520,10 +515,6 @@ class Main_Application(tk.Tk):
                 print(f'{self.cam0},{self.cam1},{self.cam2},{self.cam3},{self.cam4},{self.cam5},{self.cam6},{self.cam7}')
         except:
             print(traceback.format_exc())
-
-    def load_model(self, model_path):
-        print('load model')
-        return YOLO(model_path, task='classify')
 
     def load_toado(self, path):
         with open(path) as f:
@@ -630,47 +621,130 @@ class Main_Application(tk.Tk):
         new_y = max(0, min(int(point["Y"] + dy), height - size))
         return {**point, "X": new_x, "Y": new_y}
 
+    def build_ui(self):
+        # self.start = time.time()
+        self.title("Jig check Driver Unit T765MC")
+        self.geometry('1200x900')
+        self.grid()
+        self.rowconfigure(0, minsize=100, weight=1)
+        self.rowconfigure(1, minsize=500, weight=1)
+        self.rowconfigure(2, minsize=100, weight=1)
+        self.columnconfigure(0, minsize=800, weight=1)
+        self.widget_station_infor = StationInfor(self)
+        self.widget_station_infor.grid(row=0, column=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.widget_result_check = ResultCheck(self)
+        self.widget_result_check.grid(row=1, column=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        self.widget_buttom = Buttom_frame(self)
+        self.widget_buttom.grid(row=2, column=0, sticky=tk.N + tk.S + tk.E + tk.W)
+
+        bar = tk.Menu(self)
+        menu = tk.Menu(bar, tearoff=False)
+        menu.add_command(label="Reload model", command=self.reload_models)
+        menu.add_command(label="Reload chương trình", command=self.reload_program)
+        bar.add_cascade(label="Reload", menu=menu)
+        self.configure(menu=bar)
+        self.reload_menu = menu
+
+    def prepare_models(self):
+        paths = {
+            "model_c0_d0_sim": "cam0_1",
+            "model_c0_d1_sim": "cam0_2",
+            "model_c0_d2_sim": "cam0_3",
+            "model_c1_d0_sim": "cam1_0",
+            "model_c1_d1_sim": "cam1_1",
+            "model_c2_d0_sim": "cam2_1",
+            "model_c2_d1_sim": "cam2_2",
+            "model_c2_d2_sim": "cam2_3",
+            "model_c3_d0_sim": "cam3_0",
+            "model_c3_d1_sim": "cam3_2",
+            "model_c3_d2_sim": "cam3_3",
+            "model_c3_d3_sim": "cam3_4",
+            "model_c3_d4_sim": "cam3_5",
+            "model_c3_d5_sim": "cam3_6",
+            "model_c3_d6_sim": "cam3_7",
+            "model_c3_d7_sim": "cam3_8",
+            "model_c4_d0_sim": "cam4_1",
+            "model_c4_d1_sim": "cam4_2",
+            "model_c4_d2_sim": "cam4_3",
+            "model_c5_d0_sim": "cam5_0",
+            "model_c6_d0_sim": "cam6_1",
+            "model_c6_d1_sim": "cam6_2",
+            "model_c6_d2_sim": "cam6_3",
+            "model_c6_d3_sim": "cam6_4",
+            "model_c6_d4_sim": "cam6_5",
+            "model_c6_d5_sim": "cam6_6",
+            "model_c7_d0_sim": "cam7_0",
+            "model_c8_sim": "cam8_1406",
+        }
+        core = ov.Core()
+        core.set_property({"ENABLE_MMAP": False})
+        loaded = {}
+        for key, stem in paths.items():
+            path = BASE_DIR / "openvino_effnet" / stem / "model.xml"
+            # CAM8 hiện dùng phản hồi PLC trực tiếp theo cấu hình của trạm.
+            if key == "model_c8_sim" and not path.parent.exists():
+                loaded[key] = None
+                continue
+            try:
+                model = OpenVinoClassifier(path, core)
+                model.classify(np.zeros((model.size, model.size, 3), np.uint8))
+            except Exception as exc:
+                raise RuntimeError(f"{path}: {exc}") from exc
+            loaded[key] = model
+        return loaded
+
     def Init_load_all_models(self):
+        vars(self).update(self.prepare_models())
+
+    def busy(self):
+        return self.start or self.stop or self.gui_kq or self.gui_kq_cam8
+
+    def reload_models(self):
+        if self.reloading or self.closing:
+            return
+        self.reloading = True
+        future = self.executor.submit(self.prepare_models)
+        self.reload_menu.entryconfigure(0, state="disabled", label="Đang nạp model…")
+        self.reload_menu.entryconfigure(1, state="disabled")
+
+        def finish():
+            if self.closing:
+                return
+            if not future.done() or self.busy():
+                self.after(200, finish)
+                return
+            try:
+                vars(self).update(future.result())
+            except Exception as exc:
+                messagebox.showerror("Giữ model cũ", str(exc), parent=self)
+            else:
+                messagebox.showinfo("Reload", "Đã nạp lại model.", parent=self)
+            finally:
+                self.reloading = False
+                self.reload_menu.entryconfigure(0, state="normal", label="Reload model")
+                self.reload_menu.entryconfigure(1, state="normal")
+        self.after(200, finish)
+
+    def reload_program(self):
+        if self.reloading or self.closing:
+            return
+        if self.busy():
+            messagebox.showwarning("Reload", "Hãy đợi kết thúc chu kỳ và xác nhận PLC.", parent=self)
+            return
+        if not messagebox.askyesno("Reload chương trình", "Khởi động lại T765MC và kết nối lại thiết bị?", parent=self):
+            return
+        if self.busy():
+            messagebox.showwarning("Reload", "Trạm đang kiểm tra.", parent=self)
+            return
         try:
-            with ThreadPoolExecutor(max_workers=30) as executor:
-                self.model_c0_d0_sim = executor.submit(self.load_model, r"model/cam0_1_openvino_model").result()
-                self.model_c0_d1_sim = executor.submit(self.load_model, r"model/cam0_2_openvino_model").result()
-                self.model_c0_d2_sim = executor.submit(self.load_model, r"model/cam0_3_openvino_model").result()
-
-                self.model_c1_d0_sim = executor.submit(self.load_model, r"model/cam1_0_openvino_model").result()
-                self.model_c1_d1_sim = executor.submit(self.load_model, r"model/cam1_1_openvino_model").result()
-
-                self.model_c2_d0_sim = executor.submit(self.load_model, r"model/cam2_1_openvino_model").result()
-                self.model_c2_d1_sim = executor.submit(self.load_model, r"model/cam2_2_openvino_model").result()
-                self.model_c2_d2_sim = executor.submit(self.load_model, r"model/cam2_3_openvino_model").result()
-
-                self.model_c3_d0_sim = executor.submit(self.load_model, r"model/cam3_0_openvino_model").result()
-                self.model_c3_d1_sim = executor.submit(self.load_model, r"model/cam3_2_openvino_model").result()
-                self.model_c3_d2_sim = executor.submit(self.load_model, r"model/cam3_3_openvino_model").result()
-                self.model_c3_d3_sim = executor.submit(self.load_model, r"model/cam3_4_openvino_model").result()
-                self.model_c3_d4_sim = executor.submit(self.load_model, r"model/cam3_5_openvino_model").result()
-                self.model_c3_d5_sim = executor.submit(self.load_model, r"model/cam3_6_openvino_model").result()
-                self.model_c3_d6_sim = executor.submit(self.load_model, r"model/cam3_7_openvino_model").result()
-                self.model_c3_d7_sim = executor.submit(self.load_model, r"model/cam3_8_openvino_model").result()
-
-                self.model_c4_d0_sim = executor.submit(self.load_model, r"model/cam4_1_openvino_model").result()
-                self.model_c4_d1_sim = executor.submit(self.load_model, r"model/cam4_2_openvino_model").result()
-                self.model_c4_d2_sim = executor.submit(self.load_model, r"model/cam4_3_openvino_model").result()
-
-                self.model_c5_d0_sim = executor.submit(self.load_model, r"model/cam5_0_openvino_model").result()
-
-                self.model_c6_d0_sim = executor.submit(self.load_model, r"model/cam6_1_openvino_model").result()
-                self.model_c6_d1_sim = executor.submit(self.load_model, r"model/cam6_2_openvino_model").result()
-                self.model_c6_d2_sim = executor.submit(self.load_model, r"model/cam6_3_openvino_model").result()
-                self.model_c6_d3_sim = executor.submit(self.load_model, r"model/cam6_4_openvino_model").result()
-                self.model_c6_d4_sim = executor.submit(self.load_model, r"model/cam6_5_openvino_model").result()
-                self.model_c6_d5_sim = executor.submit(self.load_model, r"model/cam6_6_openvino_model").result()
-
-                self.model_c7_d0_sim = executor.submit(self.load_model, r"model/cam7_0_openvino_model").result()
-
-                self.model_c8_sim = executor.submit(self.load_model, r"model/cam8_1406_openvino_model").result()
-        except:
-            print(traceback.format_exc())
+            compile(Path(__file__).read_bytes(), __file__, "exec")
+        except (OSError, SyntaxError, ValueError) as exc:
+            messagebox.showerror("Lỗi mã nguồn", str(exc), parent=self)
+            return
+        self.restart_requested = True
+        self.on_closing()
 
     def Init_camera(self, cam_index):
         print(cam_index)
@@ -715,6 +789,8 @@ class Main_Application(tk.Tk):
                  self.cam5, self.cam6, self.cam7, self.cam8])
 
     def thuchien(self, event=None):
+            if self.closing or self.busy():
+                return
             try:
                 cv2.destroyAllWindows()
                 self.start = True
@@ -809,11 +885,7 @@ class Main_Application(tk.Tk):
                 ret, frame = cap.read()
                 for point in toado:
                     crop_image = frame[point["Y"]:point["Y"] + point["SIZE"], point["X"]:point["X"] + point["SIZE"]]
-                    results = model.predict(crop_image, imgsz=224)
-                    result = results[0].probs.data.cpu().numpy()
-                    _class = np.argmax(result, axis=0)
-                    _prob = round(result[_class], 4)
-                    _name = results[0].names[_class]
+                    _name, _prob = model.classify(crop_image)
                     self.executor.submit(self.guikqok_cam8)
                     # if 'NG' in _name:
                     #     cv2.rectangle(frame, (point['X'], point['Y']),
@@ -989,100 +1061,101 @@ class Main_Application(tk.Tk):
                 print(f'point :{point}')
                 x, y, size = point["X"], point["Y"], point["SIZE"]
                 crop_image = frame[y:y + size, x:x + size].copy()
+                model = None
                 if cam == 0:
                     if point["POINT"] in [1, 2, 3, 4, 5]:
-                        self.moden = models[0]
+                        model = models[0]
 
                     if point["POINT"] in [6, 7, 8, 9, 10]:
-                        self.moden = models[1]
+                        model = models[1]
 
                     if point["POINT"] in [11, 12, 13]:
-                        self.moden = models[2]
+                        model = models[2]
 
                 elif cam == 1:
                     if point["POINT"] in [1, 2, 3]:
-                        self.moden = models[0]
+                        model = models[0]
 
                     if point["POINT"] in [4, 5, 6]:
-                        self.moden = models[1]
+                        model = models[1]
 
                 elif cam == 2:
                     if point["POINT"] in [1, 2]:
-                        self.moden = models[0]
+                        model = models[0]
 
                     if point["POINT"] in [3, 4]:
-                        self.moden = models[1]
+                        model = models[1]
 
                     if point["POINT"] in [5, 6]:
-                        self.moden = models[2]
+                        model = models[2]
 
                 elif cam == 3:
                     if point["POINT"] in [1, 2, 4, 5, 16]:
-                        self.moden = models[0]
+                        model = models[0]
 
                     if point["POINT"] in [6, 7, 8, 9, 10]:
-                        self.moden = models[1]
+                        model = models[1]
 
                     if point["POINT"] in [11, 12, 13, 14, 15]:
-                        self.moden = models[2]
+                        model = models[2]
 
                     if point["POINT"] in [17, 19, 20, 24]:
-                        self.moden = models[3]
+                        model = models[3]
 
                     if point["POINT"] in [18, 21, 22, 23, 25]:
-                        self.moden = models[4]
+                        model = models[4]
 
                     if point["POINT"] in [26, 27, 28, 29, 30]:
-                        self.moden = models[5]
+                        model = models[5]
 
                     if point["POINT"] in [31]:
-                        self.moden = models[6]
+                        model = models[6]
 
                     if point["POINT"] in [3]:
-                        self.moden = models[7]
+                        model = models[7]
 
                 elif cam == 4:
                     if point["POINT"] in [1, 2, 3, 4, 5]:
-                        self.moden = models[0]
+                        model = models[0]
 
                     if point["POINT"] in [6, 7, 8, 9, 10]:
-                        self.moden = models[1]
+                        model = models[1]
 
                     if point["POINT"] in [11, 12, 13]:
-                        self.moden = models[2]
+                        model = models[2]
 
                 elif cam == 5:
                     if point["POINT"] in [1, 2, 3, 4]:
-                        self.moden = models[0]
+                        model = models[0]
 
                 elif cam == 6:
                     if point["POINT"] in [1, 2, 3, 4, 5]:
-                        self.moden = models[0]
+                        model = models[0]
 
                     if point["POINT"] in [6, 7, 8, 9]:
-                        self.moden = models[1]
+                        model = models[1]
 
                     if point["POINT"] in [11, 13, 14, 15]:
-                        self.moden = models[2]
+                        model = models[2]
 
                     if point["POINT"] in [16, 17, 18, 19, 20]:
-                        self.moden = models[3]
+                        model = models[3]
 
                     if point["POINT"] in [22]:
-                        self.moden = models[4]
+                        model = models[4]
 
                     if point["POINT"] in [21]:
-                        self.moden = models[5]
+                        model = models[5]
 
                 elif cam == 7:
                     if point["POINT"] in [1, 2, 3]:
-                        self.moden = models[0]
+                        model = models[0]
 
-                results = self.moden.predict(crop_image, imgsz=224)
-                result = results[0].probs.data.cpu().numpy()
-                _class = np.argmax(result, axis=0)
-                _prob = round(result[_class], 4)
-                _name = results[0].names[_class]
+                try:
+                    _name, _prob = model.classify(crop_image)
+                except Exception as exc:
+                    print(f"CAM{cam} D{point['POINT']}: {exc}")
+                    _name, _prob = "NG_AI_ERROR", 0.0
                 status_icon = "✅" if "OK" in _name and _prob > 0.7 else "❌"
                 print(
                     f"{status_icon} CAM{cam}_D{point['POINT']} | | Result: {_name} | Prob: {_prob} ({_prob * 100:.2f}%)")
@@ -1114,7 +1187,6 @@ class Main_Application(tk.Tk):
 
             if self.lanxl == 8:
                 print(f'lan xu ly =={self.lanxl}')
-                self.start = False
                 print('finishhhhhhhhhhhhhhhhhhhhhhhhhhhhhh simmmmmmmmmmmmmmmmmmm')
 
                 self.finish = 0
@@ -1163,6 +1235,9 @@ class Main_Application(tk.Tk):
                         self.display_results()
                     except:
                         print(traceback.format_exc())
+
+            if self.lanxl == 8:
+                self.start = False
 
             # Update image only once after all processing is done
             self.update_image(self.resized_image)
@@ -1242,6 +1317,9 @@ class Main_Application(tk.Tk):
         cv2.putText(frame, text, (point['X'], point['Y']), cv2.FONT_HERSHEY_COMPLEX, 1, (0, 255, 0), 1, cv2.LINE_AA)
 
     def on_closing(self):
+        self.closing = True
+        self.gui_kq = self.gui_kq_cam8 = self.stop = False
+        self.ser.close()
         self.cap0.release()
         self.cap1.release()
         self.cap2.release()
@@ -1335,7 +1413,7 @@ class Main_Application(tk.Tk):
 
     def read_serial(self):
         print('cho cum vao an start')
-        while True:
+        while not self.closing:
             try:
                 data = self.ser.read(1)
                 if data == b'\x01':  # kiem tra ket noi
@@ -1346,7 +1424,7 @@ class Main_Application(tk.Tk):
                 if data == b'\x02':  # bat dau check
                     print(f'data={data}')
                     data = 0
-                    self.thuchien()
+                    self.after(0, self.thuchien)
 
                 if self.gui_kq:
                     if data == b'\x05':
@@ -1370,11 +1448,13 @@ class Main_Application(tk.Tk):
                 print(traceback.format_exc())
 
 
-app_ui = Main_Application()
 if __name__ == '__main__':
+    app_ui = Main_Application()
     app_ui.bat_dau()
     thread_nhan = threading.Thread(target=app_ui.read_serial)
     thread_nhan.start()
     app_ui.protocol("WM_DELETE_WINDOW", app_ui.on_closing)
     app_ui.widget_result_check.listNGbox.bind('<<ListboxSelect>>', app_ui.show_image_click_list)
     app_ui.mainloop()
+    if app_ui.restart_requested:
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]])

@@ -407,7 +407,7 @@ class Buttom_frame(tk.Frame):
 
 # Dùng được cả khi chép cell2_runtime.py cạnh file PC và khi chạy trong repo.
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cell2_runtime import CellRuntime, WatchedPool
+from cell2_runtime import CellRuntime, WatchedPool, COMMAND_PORT, PC1_HOST, read_command
 
 
 class Main_Application(CellRuntime, tk.Tk):
@@ -833,7 +833,7 @@ class Main_Application(CellRuntime, tk.Tk):
             self._update_market_ui()
         if changed:
             print(f"[MARKET] PC3 -> {MARKET_DISPLAY.get(market, market)}")
-        return changed
+        return True
 
     SAVE_NG_DIR = r"E:\save_file_ng"
     SAVE_CROP_ALL_DIR = r"E:\save_crop_all"
@@ -880,10 +880,9 @@ class Main_Application(CellRuntime, tk.Tk):
         self.so_nut_an = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         self.stop = False
         self.kq_ng = False
-        # self.server_ip = '10.255.128.151'  # IP server
-        self.server_ip = '192.168.50.10'  # IP server
+        self.server_ip = PC1_HOST  # IP server
         self.server_port = 12345
-        self.listen_port = 23456  # Port để chờ server gửi trực tiếp
+        self.listen_port = COMMAND_PORT  # Port để chờ server gửi trực tiếp
         # Phase 2-4: PC3 là worker, PC1 là máy master/image server
         self.PC_ID = "PC3"
         self.PC1_IP = self.server_ip
@@ -1086,7 +1085,7 @@ class Main_Application(CellRuntime, tk.Tk):
         # self.load_checkpoints()
 
         # === DASHBOARD READY ================================================
-        self.DASHBOARD_IP = "192.168.50.10"
+        self.DASHBOARD_IP = PC1_HOST
         self.DASHBOARD_EVENT_PORT = 6200
         self.APP_PC_ID = "PC3"
 
@@ -3424,71 +3423,41 @@ class Main_Application(CellRuntime, tk.Tk):
             self.log_event("ERROR", "PC1_COMMAND_LISTENER_BIND_FAILED", f"Không mở được cổng {self.listen_port} để nhận lệnh từ PC1: {exc}")
             return
 
-        while True:
+        while not self.closing:
             conn, addr = listener.accept()
-            try:
-                data = conn.recv(4096).decode("utf-8").strip()
-                if not data:
-                    continue
-                print(f"📩 PC3 nhận từ PC1: {data}")
-
-                payload = None
+            with conn:
                 try:
-                    payload = json.loads(data)
-                except json.JSONDecodeError:
-                    pass
+                    data = read_command(conn)
+                    if data:
+                        self.handle_command(conn, data, VALID_MARKETS)
+                except Exception as exc:
+                    self.log_event("ERROR", "PC1_COMMAND_RECEIVE_ERROR",
+                                   f"Lỗi nhận lệnh từ {addr[0]}: {exc}")
 
-                if isinstance(payload, dict) and payload.get("type") == "SET_MARKET":
-                    market = self._normalize_market(payload.get("market"))
-                    self.apply_market_mode(market, persist=True, reload_reference=True)
-                    print(f"[MARKET] PC3 nhận SET_MARKET -> {MARKET_DISPLAY.get(market, market)}")
-                    continue
+    def queue_inspection(self, barcode, cycle_id):
+        # Neu handshake serial cycle truoc con treo, dung cac sender cu de tranh byte cu/moi chen nhau.
+        if self.gui_kq or self.guithVT1 or self.guithVT2:
+            self.log_event(
+                "WARNING", "STALE_SERIAL_HANDSHAKE_RESET",
+                f"START_CYCLE moi den khi handshake cu con active: gui_kq={self.gui_kq}, VT1={self.guithVT1}, VT2={self.guithVT2}"
+            )
+            self.gui_kq = False
+            self.guithVT1 = False
+            self.guithVT2 = False
 
-                if isinstance(payload, dict) and payload.get("type") == "START_CYCLE":
-                    barcode = str(payload.get("barcode") or "").strip()
-                    cycle_id = str(payload.get("cycle_id") or "").strip()
-                    cycle_market = self._normalize_market(payload.get("market") or self.market_mode)
-                    # Khóa market theo START_CYCLE của PC1 trước khi bắt đầu chụp/xử lý.
-                    self.apply_market_mode(cycle_market, persist=True, reload_reference=True)
-                else:
-                    barcode = data
-                    cycle_id = f"LEGACY-PC3-{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+        if not self.begin_inspection():
+            raise ValueError("Chương trình đang đóng")
+        self.current_cycle_id = cycle_id
+        self.databacode = barcode
+        with self.image_send_lock:
+            self.image_send_futures.clear()
 
-                if not barcode:
-                    self.log_event("ERROR", "START_INVALID", "Bỏ qua lệnh kiểm tra vì thiếu barcode.")
-                    continue
-                if not cycle_id:
-                    self.log_event("ERROR", "START_INVALID", "Bỏ qua lệnh kiểm tra vì thiếu cycle_id.")
-                    continue
-
-                # Neu handshake serial cycle truoc con treo, dung cac sender cu de tranh byte cu/moi chen nhau.
-                if self.gui_kq or self.guithVT1 or self.guithVT2:
-                    self.log_event(
-                        "WARNING", "STALE_SERIAL_HANDSHAKE_RESET",
-                        f"START_CYCLE moi den khi handshake cu con active: gui_kq={self.gui_kq}, VT1={self.guithVT1}, VT2={self.guithVT2}"
-                    )
-                    self.gui_kq = False
-                    self.guithVT1 = False
-                    self.guithVT2 = False
-
-                if not self.begin_inspection():
-                    return
-                self.current_cycle_id = cycle_id
-                self.databacode = barcode
-                with self.image_send_lock:
-                    self.image_send_futures.clear()
-
-                threading.Thread(target=self.doimau, daemon=True).start()
-                self.ui_queue.put({"type": "START CHECK", "barcode": barcode})
-                self.dem = 0
-                self.stop = True
-                threading.Thread(target=self.demtime, daemon=True).start()
-                self.executor_control.submit(self.bat_dau)
-            except Exception as exc:
-                self.log_event("ERROR", "PC1_COMMAND_RECEIVE_ERROR", f"PC3 lỗi nhận hoặc xử lý lệnh từ PC1: {exc}")
-                self.report_exception("Xử lý dữ liệu", sys.exc_info()[1])
-            finally:
-                conn.close()
+        threading.Thread(target=self.doimau, daemon=True).start()
+        self.ui_queue.put({"type": "START CHECK", "barcode": barcode})
+        self.dem = 0
+        self.stop = True
+        threading.Thread(target=self.demtime, daemon=True).start()
+        self.executor_control.submit(self.bat_dau)
 
     def switch_cam(self, event=None):
         # self.current_cam_idx = (self.current_cam_idx + 1) % 7

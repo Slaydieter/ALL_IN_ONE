@@ -495,7 +495,7 @@ class RemotePCViewFrame(tk.Frame):
 
 # Dùng được cả khi chép cell2_runtime.py cạnh file PC và khi chạy trong repo.
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cell2_runtime import CellRuntime, WatchedPool
+from cell2_runtime import CellRuntime, WatchedPool, COMMAND_PORT, WORKERS, dispatch_start
 
 
 class Main_Application(CellRuntime, tk.Tk):
@@ -1050,10 +1050,7 @@ class Main_Application(CellRuntime, tk.Tk):
         self.current_cam_idx = 0
         self.clients = {}
         self.ng_cams = []
-        self.client_list = [
-            ("10.255.129.110", 23456),
-            ("10.255.129.36", 23456)
-        ]
+        self.client_list = [(ip, COMMAND_PORT) for ip in WORKERS.values()]
         self.transform = transforms.Compose([
             transforms.Resize((224, 224)),
             transforms.ToTensor(),
@@ -3096,14 +3093,13 @@ class Main_Application(CellRuntime, tk.Tk):
             return self.cycle_context.get(cycle_id)
 
     def send_start_cycle(self, barcode, cycle_id):
-        """PC1 phát barcode một lần; ảnh về sau chỉ mang cycle_id, không lặp barcode."""
-        payload = json.dumps({
-            "type": "START_CYCLE",
-            "cycle_id": cycle_id,
-            "barcode": barcode,
-            "market": self.market_mode,
-        }, ensure_ascii=False)
-        self.send_direct_all(payload)
+        context = self.get_cycle_context(cycle_id)
+        if context is None:
+            return False
+        return dispatch_start(self, {
+            "type": "START_CYCLE", "cycle_id": cycle_id,
+            "barcode": barcode, "market": context["market"],
+        })
 
     def on_image_received(self, pc_id, cam, vitri, kind, is_ng, frame_bgr,
                           cycle_id=None, ng_points=None):
@@ -5034,12 +5030,9 @@ class Main_Application(CellRuntime, tk.Tk):
     def send_direct_all(self, message):
         for ip, port in self.client_list:
             try:
-                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                sock.settimeout(3)
-                sock.connect((ip, port))
-                sock.send(message.encode('utf-8'))
+                with socket.create_connection((ip, port), timeout=3) as sock:
+                    sock.sendall(message.encode("utf-8"))
                 print(f"✅ Đã gửi '{message}' tới {ip}:{port}")
-                sock.close()
             except Exception as e:
                 self.log_event("ERROR", "PC1_COMMAND_SEND_FAILED", f"Gui lenh toi {ip}:{port} that bai: {e} | message={message[:160]}")
                 print(f"❌ Lỗi gửi tới {ip}:{port} -> {e}")

@@ -3,6 +3,7 @@ import json
 import os
 import queue
 import shutil
+import socket
 import sqlite3
 import sys
 import tempfile
@@ -99,6 +100,7 @@ class WatchedPool(ThreadPoolExecutor):
 
 class CellRuntime:
     def init_cell(self):
+        self.start_history = OrderedDict()
         self.events = EventStore(Path(self.log_dir) / (self.PC_ID + "_events.sqlite3"))
         self.health_lock = threading.RLock()
         self.faults = {}
@@ -286,6 +288,50 @@ class CellRuntime:
         bar.add_cascade(label="Reload", menu=menu)
         self.reload_menu = menu
 
+    def handle_command(self, conn, data, markets):
+        payload = json.loads(data) if data.startswith("{") else None
+        if payload is None:
+            # Barcode thuần khi kiểm tra độc lập.
+            if data != "PM_OK":
+                self.queue_inspection(data, f"LEGACY-{self.PC_ID}-{datetime.now():%Y%m%d%H%M%S%f}")
+            return
+        if payload.get("type") == "SET_MARKET":
+            self.apply_market_mode(self._normalize_market(payload.get("market")),
+                                   persist=True, reload_reference=True)
+            return
+        if payload.get("type") != "START_CYCLE":
+            raise ValueError("Lệnh không hợp lệ")
+        reply = self.accept_start(payload, markets)
+        conn.settimeout(0.5)
+        conn.sendall((json.dumps(reply) + "\n").encode())
+
+    def accept_start(self, payload, markets):
+        """Chỉ luồng nhận lệnh gọi hàm này. Ghi nhớ trước khi gửi ACK."""
+        cycle = payload.get("cycle_id")
+        barcode = payload.get("barcode")
+        market = payload.get("market")
+        reply = dict(type="START_CYCLE_NACK", pc=self.PC_ID, cycle_id=cycle)
+        if not all(isinstance(x, str) and x.strip() for x in (cycle, barcode)) or market not in markets:
+            return dict(reply, reason="Sai mã chu kỳ, barcode hoặc thị trường")
+        key = (barcode, market)
+        if cycle in self.start_history:
+            previous, result = self.start_history[cycle]
+            if previous != key:
+                return dict(reply, reason="Trùng mã chu kỳ nhưng khác dữ liệu")
+            return result
+        try:
+            if not self.apply_market_mode(market, persist=True, reload_reference=True):
+                raise ValueError(f"Không nạp được cấu hình thị trường {market}")
+            self.queue_inspection(barcode.strip(), cycle)
+            reply["type"] = "START_CYCLE_ACK"
+        except Exception as exc:
+            reply["reason"] = str(exc)
+            self.log_event("ERROR", "START_BLOCKED", f"Từ chối chu kỳ {cycle}: {exc}")
+        self.start_history[cycle] = (key, reply)
+        if len(self.start_history) > 128:
+            self.start_history.popitem(last=False)
+        return reply
+
     def busy(self):
         return self.inspecting or any(vars(self).get(k, False) for k in
             ("stop", "gui_kq", "guithVT1", "guithVT2", "gui_kqdocbarcode",
@@ -426,3 +472,81 @@ class CellRuntime:
                 except OSError as exc:
                     self.report_exception("Dọn bản sao tạm của model", exc)
             os.execv(sys.executable, [sys.executable, *sys.argv])
+
+# Địa chỉ LAN dùng chung cho lệnh, ảnh, kết quả và giám sát.
+PC1_HOST = "192.168.50.10"
+COMMAND_PORT = 23456
+WORKERS = {"PC2": "192.168.50.11", "PC3": "192.168.50.12"}
+START_ATTEMPTS = 3
+START_WINDOW = 3.0
+
+
+def read_command(conn, timeout=1.0):
+    """Một lệnh mỗi kết nối. Hỗ trợ JSON cũ không kết thúc bằng xuống dòng."""
+    deadline = time.monotonic() + timeout
+    buf = bytearray()
+    while len(buf) < 4096:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Quá hạn nhận lệnh")
+        conn.settimeout(remaining)
+        part = conn.recv(4096 - len(buf))
+        if not part:
+            if not buf:
+                return ""
+            raise ValueError("Gói lệnh chưa đầy đủ")
+        buf.extend(part)
+        if not buf.lstrip().startswith(b"{"):
+            return buf.decode().strip()
+        if buf.rstrip().endswith(b"}") or b"\n" in buf:
+            data = buf.decode().strip()
+            json.loads(data)
+            return data
+    raise ValueError("Lệnh quá dài")
+
+
+def start_worker(app, pc, host, payload, deadline):
+    cycle = payload["cycle_id"]
+    target = f"{pc} {host}:{COMMAND_PORT} | Chu kỳ {cycle}"
+    reason = "Hết thời gian chờ"
+    for attempt in range(1, START_ATTEMPTS + 1):
+        if app.closing or app.current_cycle_id != cycle:
+            return False
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        try:
+            end = time.monotonic() + min(left, 0.9)
+            with socket.create_connection((host, COMMAND_PORT), timeout=min(left, 0.9)) as conn:
+                conn.settimeout(max(0.001, end - time.monotonic()))
+                conn.sendall((json.dumps(payload) + "\n").encode())
+                ack = json.loads(read_command(conn, end - time.monotonic()))
+            if not isinstance(ack, dict) or ack.get("pc") != pc or ack.get("cycle_id") != cycle:
+                raise ValueError("Sai tên máy hoặc mã chu kỳ")
+            if ack.get("type") == "START_CYCLE_NACK":
+                reason = ack.get("reason", "Máy từ chối")
+                break
+            if ack.get("type") != "START_CYCLE_ACK":
+                raise ValueError("Phản hồi không hợp lệ")
+            app.log_event("INFO", "START_ACK", f"{target} | Đã nhận việc kiểm tra, lần {attempt}")
+            return True
+        except (OSError, ValueError) as exc:
+            reason = str(exc) or "Không có phản hồi"
+            if attempt < START_ATTEMPTS:
+                app.log_event("WARNING", "START_RETRY",
+                              f"{target} | Chưa có xác nhận ({reason}). Thử lần {attempt+1}")
+                time.sleep(0.1)
+    app.log_event("ERROR", "START_FAILED",
+                  f"{target} | Chưa đồng bộ: {reason}. Kiểm tra mạng và chương trình {pc}.")
+    return False
+
+
+def dispatch_start(app, payload):
+    deadline = time.monotonic() + START_WINDOW
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = {pc: pool.submit(start_worker, app, pc, host, payload, deadline)
+                for pc, host in WORKERS.items()}
+        missing = [pc for pc, job in jobs.items() if not job.result()]
+    if not missing:
+        app.log_event("INFO", "START_SYNCED", f"Hai máy đã xác nhận chu kỳ {payload['cycle_id']}")
+    return not missing

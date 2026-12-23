@@ -2,11 +2,25 @@
 
 ## Cập nhật lần đầu
 
-1. Đợi hết chu kỳ, hoàn tất xác nhận NG và tạm dừng cấp sản phẩm. Sao lưu bản đang chạy. Cập nhật PC1 trước, sau đó PC2 và PC3 để PC1 có thể xác nhận log.
+1. Đợi hết chu kỳ, hoàn tất xác nhận NG và tạm dừng cấp sản phẩm. Sao lưu bản đang chạy. Tắt cả ba ứng dụng, cập nhật PC2 và PC3 trước rồi PC1. Không chạy PC1 mới với máy con cũ vì máy cũ có thể chụp lại khi nhận lệnh gửi lại.
 2. Tắt ứng dụng cũ. Trên từng máy, chép đúng file `IS1200_Cell2_PCn.py` và `cell2_runtime.py` cùng cấp vào thư mục ứng dụng. Nếu chạy trực tiếp từ repo, giữ file dùng chung ở thư mục cha. Tránh để hai bản khác nhau cùng tồn tại.
 3. Dùng môi trường Python và thư mục làm việc cũ. Giữ nguyên model, ảnh gốc, cấu hình điểm, database, driver và các module riêng. Gói cập nhật chỉ có mã nguồn và hướng dẫn.
-4. Mở PC1 rồi PC2 và PC3. Xem Terminal PC1 có thông báo kết nối của cả hai máy. PC2 và PC3 đang gửi log tới `192.168.50.10:23459` qua TCP. PC1 gửi lệnh riêng tới `10.255.129.110:23456` và `10.255.129.36:23456`. Kiểm tra định tuyến, địa chỉ thực tế và firewall của mạng nội bộ. Không mở cổng ra Internet.
+4. Mở PC1 rồi PC2 và PC3. Xem Terminal PC1 có thông báo kết nối của cả hai máy. PC2 và PC3 đang gửi log tới `192.168.50.10:23459` qua TCP. PC1 gửi lệnh riêng tới `192.168.50.11:23456` và `192.168.50.12:23456`. Kiểm tra định tuyến, địa chỉ thực tế và firewall của mạng nội bộ. Không mở cổng ra Internet.
 5. Chạy thử khi dây chuyền dừng. Rút và cắm lại từng camera, đối chiếu số CAM trên máy con và PC1. Kiểm tra mẫu OK và NG đã biết, đủ ảnh từng vị trí và kết quả ở cả ba PC trước khi đưa vào sản xuất.
+
+## Kiểm tra trao đổi lệnh khi gặp St8
+
+Địa chỉ dùng chung ở cuối `cell2_runtime.py`. PC1 dùng 192.168.50.10, PC2 dùng 192.168.50.11 và PC3 dùng 192.168.50.12. Máy con nhận lệnh TCP 23456. Trên PC1 kiểm tra khi hai ứng dụng con đang mở.
+
+```powershell
+Test-NetConnection 192.168.50.11 -Port 23456
+Test-NetConnection 192.168.50.12 -Port 23456
+```
+
+- Khi thử mẫu, tìm hai dòng START_ACK và một dòng START_SYNCED cùng mã chu kỳ. ACK chỉ xác nhận máy con đã nhận và xếp việc chụp. Kiểm tra thêm tín hiệu VT1, VT2 và kết quả từng PC.
+- START_RETRY nghĩa là PC1 chưa nhận đúng xác nhận. Mỗi máy có tối đa 3 lần gửi trong khoảng 3 giây, chạy song song. Máy con nhớ 128 mã chu kỳ gần nhất trong RAM. Khi ứng dụng khởi động lại, danh sách này bị xóa.
+- START_FAILED có thể do mất ACK dù máy con đã nhận lệnh. Tạm dừng cấp sản phẩm, kiểm tra IP, cổng mạng, log hai bên và thị trường theo cùng mã chu kỳ. Không coi sản phẩm là OK khi thiếu kết quả. Không gửi lại thủ công trong lúc máy còn chạy.
+- Nếu đã có START_SYNCED mà vẫn đứng St8, ghi lại ACK VT1 và trigger VT2 của từng máy để kiểm tra tiếp với mạch. Cơ chế này không tự reset mạch hoặc bỏ qua bước kiểm tra.
 
 ## Menu Reload
 

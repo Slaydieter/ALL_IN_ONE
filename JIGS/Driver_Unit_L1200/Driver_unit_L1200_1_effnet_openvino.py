@@ -24,6 +24,8 @@ from datetime import datetime, time as dt_time
 import os
 import shutil
 BASE_DIR = Path(__file__).resolve().parent
+# Trạm dùng bước mực tùy chọn. Đặt False nếu bắt buộc kiểm tra bằng camera.
+ALLOW_MISSING_INK_MODEL = True
 
 
 class EffNetClassifier:
@@ -400,6 +402,7 @@ class Main_Application(tk.Tk):
         self.closing = self.restart_requested = self.reloading = False
         self.starting_cycle = False
         self.cycle_job = self.ink_job = None
+        self.ink_skip_ack = None
         vars(self).update(self.prepare_models())
         self.Init_load_toado()
         self.lable_ng = None
@@ -754,7 +757,7 @@ class Main_Application(tk.Tk):
         core.set_property({"ENABLE_MMAP": False})
         for attr, stem in model_paths.items():
             folder = BASE_DIR / "openvino_effnet" / stem
-            if attr == "model_vachmuc" and not folder.exists():
+            if attr == "model_vachmuc" and ALLOW_MISSING_INK_MODEL and not folder.exists():
                 bundle[attr] = None
                 continue
             path = folder / "model.xml"
@@ -1418,6 +1421,13 @@ class Main_Application(tk.Tk):
             print('send 0x34')
             time.sleep(0.3)
 
+    def repeat_ink_skip_result(self, acknowledged):
+        while not acknowledged.wait(0.3):
+            with self.lifecycle:
+                if self.closing or acknowledged.is_set():
+                    return
+                self.ser.write(b"\x35")
+
     def guikqok_vemuc(self):
         while self.gui_kq_vemuc:
             self.ser.write(b"\x35")
@@ -1492,6 +1502,8 @@ class Main_Application(tk.Tk):
             pass
 
         self.closing = True
+        if self.ink_skip_ack is not None:
+            self.ink_skip_ack.set()
         self.gui_kq = self.gui_kq_vemuc = False
         self.ser.close()
 
@@ -1601,7 +1613,12 @@ class Main_Application(tk.Tk):
                         if self.closing or self.gui_kq_vemuc or (self.ink_job and not self.ink_job.done()):
                             continue
                         if self.model_vachmuc is None:
-                            print("Bỏ qua lệnh kiểm tra vạch mực: chưa cấu hình model")
+                            self.ser.write(b"\x38")
+                            self.gui_kq_vemuc = True
+                            self.ink_skip_ack = threading.Event()
+                            self.ser.write(b"\x35")
+                            print("PLC 0x06: bỏ qua đo mực theo cấu hình; đã gửi 0x38, 0x35, chờ 0x07")
+                            self.executor.submit(self.repeat_ink_skip_result, self.ink_skip_ack)
                             continue
                         print(f"data={data}")
                         self.ser.write(b"\x38")
@@ -1622,8 +1639,12 @@ class Main_Application(tk.Tk):
                 if self.gui_kq_vemuc:
                     if data == b'\x07':
                         data = 0
-                        print('Nhận tín hiệu ve kết thúc')
-                        self.gui_kq_vemuc = False
+                        with self.lifecycle:
+                            if self.ink_skip_ack is not None:
+                                self.ink_skip_ack.set()
+                                self.ink_skip_ack = None
+                            self.gui_kq_vemuc = False
+                        print("PLC 0x07: hoàn tất bước mực")
 
             except:
                 print(traceback.format_exc())

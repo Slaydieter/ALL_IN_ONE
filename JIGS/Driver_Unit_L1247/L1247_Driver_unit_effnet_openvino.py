@@ -410,6 +410,7 @@ class Main_Application(tk.Tk):
         self.start_time = None
         self.lable_ng = []
         self.ng_points = []  # Danh sách điểm lỗi (nếu có)
+        self.ink_skip_pending = False
         self.gui_kq = False
         self.cam_ng_set = set()
         self.ser = serial.Serial(port='COM3', baudrate=9600)
@@ -666,7 +667,7 @@ class Main_Application(tk.Tk):
         return dict(point, X=max(0, min(x, shape[1]-size)), Y=max(0, min(y, shape[0]-size)))
 
     def busy(self):
-        return self.start or self.stop or self.gui_kq
+        return self.start or self.stop or self.gui_kq or self.ink_skip_pending
 
     def reload_models(self):
         if self.reloading or self.closing:
@@ -1458,9 +1459,19 @@ class Main_Application(tk.Tk):
 
     def read_serial(self):
         print('cho cum vao an start')
+        normal_timeout = self.ser.timeout
         while not self.closing:
             try:
                 data = self.ser.read(1)
+                if self.ink_skip_pending:
+                    if data == b"\x07":
+                        self.ink_skip_pending = False
+                        self.ser.timeout = normal_timeout
+                        print("PLC 0x07: hoàn tất bước bỏ qua đo mực")
+                        continue
+                    if not data:
+                        self.ser.write(b"\x35")
+                        continue
                 if data == b'\x01':  # kiem tra ket noi
                     print(f'data={data}')
                     data = 0
@@ -1470,6 +1481,13 @@ class Main_Application(tk.Tk):
                     print(f'data={data}')
                     data = 0
                     self.after(0, self.thuchien)
+
+                if data == b"\x06":
+                    self.ser.write(b"\x35")
+                    self.ink_skip_pending = True
+                    self.ser.timeout = 0.3
+                    print("PLC 0x06: bỏ qua đo mực theo cấu hình; đã gửi 0x35, chờ 0x07")
+                    continue
 
                 if self.gui_kq:
                     if data == b'\x05':

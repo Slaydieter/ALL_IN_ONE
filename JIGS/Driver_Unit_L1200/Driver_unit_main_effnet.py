@@ -443,6 +443,8 @@ class Main_Application(tk.Tk):
         self.start_time = None
         self.lable_ng = []
         self.ng_points = []  # Danh sách điểm lỗi (nếu có)
+        self.closing = False
+        self.ink_skip_pending = False
         self.gui_kq = False
         self.gui_kq_vemuc = False
         self.ser = serial.Serial(port='COM1', baudrate=9600, timeout=30)
@@ -1349,7 +1351,9 @@ class Main_Application(tk.Tk):
         except:
             pass
 
-        self.gui_kq = False  # dừng gửi serial
+        self.closing = True
+        self.gui_kq = self.gui_kq_vemuc = False
+        self.ser.close()
 
 
         for cap in [self.cap0, self.cap1, self.cap2, self.cap3,
@@ -1421,9 +1425,21 @@ class Main_Application(tk.Tk):
 
     def read_serial(self):
         print('cho cum vao an start')
-        while True:
+        normal_timeout = self.ser.timeout
+        while not self.closing:
             try:
                 data = self.ser.read(1)
+                if self.closing:
+                    break
+                if self.ink_skip_pending:
+                    if data == b"\x07":
+                        self.ink_skip_pending = False
+                        self.ser.timeout = normal_timeout
+                        print("PLC 0x07: hoàn tất bước bỏ qua đo mực")
+                        continue
+                    if not data:
+                        self.ser.write(b"\x35")
+                        continue
                 if data == b'\x01':  # kiem tra ket noi
                     print(f'data={data}')
                     data = 0
@@ -1445,7 +1461,11 @@ class Main_Application(tk.Tk):
 
                 if data == b"\x06":  # Kiểm tra vạch mực
                     if self.model_vachmuc is None:
-                        print("Bỏ qua lệnh PLC 0x06: kiểm tra vạch mực đã tắt.")
+                        self.ser.write(b"\x38")
+                        self.ser.write(b"\x35")
+                        self.ink_skip_pending = True
+                        self.ser.timeout = 0.3
+                        print("PLC 0x06: bỏ qua đo mực theo cấu hình; đã gửi 0x35, chờ 0x07")
                         continue
                     print(f"data={data}")
                     self.ser.write(b"\x38")
